@@ -84,6 +84,10 @@
   #menu button.ativa { background:#e8f1fb; color:var(--cor); }
   #menuFundo { position:fixed; inset:0; z-index:25; display:none; background:rgba(0,0,0,.15); }
   #menuFundo.aberto { display:block; }
+  .tabEmp { display:grid; grid-template-columns:1fr 1.2fr 1.2fr 1.2fr; gap:6px; padding:8px 4px; border-bottom:1px solid #eee; font-size:.85rem; font-variant-numeric:tabular-nums; cursor:pointer; }
+  .tabEmp span:not(:first-child) { text-align:right; }
+  .tabEmp.cab { font-weight:700; color:#666; font-size:.75rem; cursor:default; }
+  .tabEmp.sel { background:#e8f1fb; border-radius:6px; }
   /* filtro de categoria nas faturas */
   .catFiltro { display:block; width:100%; margin:0; padding:10px 8px; background:none; color:#222; border-radius:8px; text-align:left; font-weight:400; }
   .catFiltro.ativa { background:#e8f1fb; outline:2px solid var(--cor); }
@@ -1022,6 +1026,21 @@ function desenharEmpresa() {
   chips.querySelector(".ativo")?.scrollIntoView({ inline: "center", block: "nearest" });
 
   const alvo = $("prevConteudo"); alvo.innerHTML = "";
+
+  // seletor Total / Dudu / Luana
+  prev.empVisao = prev.empVisao || "Total";
+  const cs = document.createElement("div"); cs.className = "card";
+  cs.innerHTML = '<div class="seg"></div>';
+  ["Total", ...cfg.pessoas].forEach(op => {
+    const l = document.createElement("label");
+    l.innerHTML = '<input type="radio" name="empV">'; l.firstChild.value = op;
+    l.firstChild.checked = op === prev.empVisao; l.append(op);
+    l.firstChild.onchange = () => { prev.empVisao = op; desenharEmpresa(); };
+    cs.firstChild.appendChild(l);
+  });
+  alvo.appendChild(cs);
+  if (prev.empVisao !== "Total") return desenharEmpresaPessoa(prev.empVisao, L, im, meses);
+
   const custos = ["Impostos empresa", "INSS", "IR pró-labore", "Seguro saúde", "IRRF dividendos", "Contadora"];
   const totCustos = custos.reduce((a, n) => a + val(n), 0);
   const proLabore = val("Pró-labore Dudu") + val("Pró-labore Luana");
@@ -1090,6 +1109,71 @@ function desenharEmpresa() {
       d.appendChild(x);
     });
     c3.appendChild(d);
+  });
+  alvo.appendChild(c3);
+}
+
+
+// Visão por pessoa: pró-labore + dividendos que cada um recebe
+function desenharEmpresaPessoa(pessoa, L, im, meses) {
+  const alvo = $("prevConteudo");
+  const linha = nome => L(nome)?.vals || meses.map(() => 0);
+  const pro = linha("Pró-labore " + pessoa);
+  const div = linha("Dividendos " + pessoa);
+  const adic = pessoa === "Dudu" ? linha("Adicional dividendos Dudu") : meses.map(() => 0);
+  const transf = L("Transferido conta " + pessoa)?.vals;
+  const divTot = div.map((x, i) => x + adic[i]);
+  const tot = transf || pro.map((x, i) => x + divTot[i]);
+
+  const ano = prev.mes.split("/")[1];
+  const noAno = meses.reduce((a, m, i) => m.endsWith("/" + ano) ? a + tot[i] : a, 0);
+  const proAno = meses.reduce((a, m, i) => m.endsWith("/" + ano) ? a + pro[i] : a, 0);
+  const divAno = meses.reduce((a, m, i) => m.endsWith("/" + ano) ? a + divTot[i] : a, 0);
+
+  // resumo do mês
+  const c1 = document.createElement("div"); c1.className = "card";
+  c1.innerHTML = `<h2 style="margin-bottom:10px">${pessoa} recebe da empresa · ${prev.mes}</h2><div class="grade"></div>`;
+  const g = c1.querySelector(".grade");
+  const add = (r, n, cls = "kpi", extra = "") => {
+    const k = document.createElement("div"); k.className = cls;
+    k.innerHTML = `<div class="r">${r}</div><div class="n">${brl0(n)}</div>${extra}`; g.appendChild(k); return k;
+  };
+  add("Total que vai para a conta", tot[im], "kpi destaque");
+  add("Pró-labore", pro[im]);
+  add("Dividendos", divTot[im], "kpi", adic[im] ? `<div style="font-size:.72rem;color:#666;margin-top:2px">inclui adicional de ${brl0(adic[im])}</div>` : "");
+  const k = add(`Total recebido em 20${ano}`, noAno); k.style.gridColumn = "1/-1";
+  k.insertAdjacentHTML("beforeend", `<div style="font-size:.72rem;color:#666;margin-top:2px">Pró-labore ${brl0(proAno)} · Dividendos ${brl0(divAno)}</div>`);
+  alvo.appendChild(c1);
+
+  // gráfico empilhado: pró-labore (claro) + dividendos (escuro)
+  const c2 = document.createElement("div"); c2.className = "card";
+  c2.innerHTML = `<h2>Mês a mês</h2><div style="font-size:.75rem;color:#666;margin-top:4px">
+    <span style="display:inline-block;width:10px;height:10px;background:#9cc3ea;border-radius:2px"></span> Pró-labore
+    <span style="display:inline-block;width:10px;height:10px;background:#0f6cbd;border-radius:2px;margin-left:10px"></span> Dividendos</div>
+    <div class="graf"></div><div class="grafLeg"></div>`;
+  const max = Math.max(...tot.map(Math.abs), 1);
+  tot.forEach((x, i) => {
+    const col = document.createElement("div");
+    col.style.cssText = `flex:1;height:${Math.max(3, Math.abs(x) / max * 100)}%;display:flex;flex-direction:column;justify-content:flex-end;border-radius:4px 4px 0 0;overflow:hidden;cursor:pointer;${i === im ? "outline:2px solid #222;outline-offset:1px;" : ""}`;
+    const sumPD = Math.max(pro[i] + divTot[i], 0.0001);
+    col.innerHTML = `<div style="background:#0f6cbd;height:${divTot[i] / sumPD * 100}%"></div><div style="background:#9cc3ea;height:${pro[i] / sumPD * 100}%"></div>`;
+    col.title = `${meses[i]}: ${brl0(x)}`; col.onclick = () => { prev.mes = meses[i]; desenharEmpresa(); };
+    c2.querySelector(".graf").appendChild(col);
+    const sp = document.createElement("span"); sp.textContent = i % 3 === 0 ? meses[i] : "";
+    c2.querySelector(".grafLeg").appendChild(sp);
+  });
+  alvo.appendChild(c2);
+
+  // tabela mês a mês
+  const c3 = document.createElement("div"); c3.className = "card";
+  c3.innerHTML = `<h2 style="margin-bottom:6px">Tabela</h2>
+    <div class="tabEmp cab"><span>Mês</span><span>Pró-labore</span><span>Dividendos</span><span>Total</span></div>`;
+  const fmt = v => Math.abs(v) < 0.005 ? "–" : v.toLocaleString("pt-BR", { minimumFractionDigits: 0, maximumFractionDigits: 0 });
+  meses.forEach((m, i) => {
+    const r = document.createElement("div"); r.className = "tabEmp" + (i === im ? " sel" : "");
+    r.innerHTML = `<span>${m}</span><span>${fmt(pro[i])}</span><span>${fmt(divTot[i])}</span><span><b>${fmt(tot[i])}</b></span>`;
+    r.onclick = () => { prev.mes = m; desenharEmpresa(); };
+    c3.appendChild(r);
   });
   alvo.appendChild(c3);
 }
