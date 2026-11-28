@@ -195,16 +195,45 @@ function urlTabela() {
   return `https://graph.microsoft.com/v1.0/me/drive/root:/${caminho}:/workbook/tables/${encodeURIComponent(cfg.tabela)}`;
 }
 
-async function graph(url, opcoes = {}) {
-  const resp = await fetch(url, {
+async function graphBruto(url, opcoes = {}) {
+  return fetch(url, {
     ...opcoes,
     headers: { Authorization: "Bearer " + await token(), "Content-Type": "application/json" }
   });
+}
+
+async function graph(url, opcoes = {}) {
+  const resp = await graphBruto(url, opcoes);
   if (!resp.ok) {
+    if (resp.status === 404) throw new Error(await diagnosticar());
     const e = await resp.json().catch(() => ({}));
     throw new Error(e?.error?.message || ("Erro " + resp.status));
   }
   return resp.json();
+}
+
+// Descobre se o problema é o arquivo ou a tabela
+async function diagnosticar() {
+  const caminho = cfg.arquivo.split("/").map(encodeURIComponent).join("/");
+  const base = "https://graph.microsoft.com/v1.0/me/drive/root:/" + caminho + ":";
+  const arq = await graphBruto(base);
+  if (!arq.ok) {
+    const raiz = await graphBruto("https://graph.microsoft.com/v1.0/me/drive/root/children?$select=name&$top=200");
+    let lista = "";
+    if (raiz.ok) {
+      const nomes = (await raiz.json()).value.map(i => i.name).filter(n => /\.xlsx?$/i.test(n));
+      lista = nomes.length ? " Planilhas na raiz do seu OneDrive: " + nomes.join(", ") + "." : " Não há planilhas na raiz do OneDrive.";
+    }
+    return `Arquivo "${cfg.arquivo}" não encontrado no OneDrive.` + lista;
+  }
+  const tabs = await graphBruto(base + "/workbook/tables?$select=name");
+  if (tabs.ok) {
+    const nomes = (await tabs.json()).value.map(t => t.name);
+    return nomes.length
+      ? `A planilha foi encontrada, mas não tem a tabela "${cfg.tabela}". Tabelas existentes: ${nomes.join(", ")}.`
+      : `A planilha foi encontrada, mas não tem nenhuma tabela. Selecione os cabeçalhos e use Inserir → Tabela.`;
+  }
+  return "A planilha foi encontrada, mas o Excel não respondeu. Confira se o arquivo é .xlsx.";
 }
 
 // Data -> número de série do Excel (assim a coluna vira data de verdade)
