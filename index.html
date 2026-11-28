@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Lançar Despesa</title>
+<script src="https://alcdn.msauth.net/browser/2.38.3/js/msal-browser.min.js"></script>
+<style>
+  :root { --cor:#0f6cbd; --fundo:#f4f6f8; --erro:#c62828; --ok:#2e7d32; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:-apple-system,Segoe UI,Roboto,sans-serif; background:var(--fundo); color:#222; }
+  header { background:var(--cor); color:#fff; padding:16px; display:flex; justify-content:space-between; align-items:center; }
+  header h1 { font-size:1.15rem; margin:0; }
+  main { max-width:520px; margin:0 auto; padding:16px; }
+  .card { background:#fff; border-radius:12px; padding:16px; margin-bottom:16px; box-shadow:0 1px 3px rgba(0,0,0,.08); }
+  label { display:block; font-size:.85rem; font-weight:600; margin:12px 0 4px; }
+  input, select, textarea { width:100%; padding:11px; font-size:16px; border:1px solid #ccd; border-radius:8px; background:#fff; }
+  textarea { min-height:70px; resize:vertical; }
+  button { width:100%; padding:13px; font-size:16px; font-weight:600; border:0; border-radius:8px; background:var(--cor); color:#fff; margin-top:14px; cursor:pointer; }
+  button.sec { background:#e3e8ee; color:#222; }
+  button.peq { width:auto; padding:8px 12px; font-size:14px; margin:0; background:rgba(255,255,255,.2); }
+  button:disabled { opacity:.5; }
+  .linha { display:flex; gap:10px; } .linha > div { flex:1; }
+  #msg { padding:12px; border-radius:8px; margin-bottom:16px; display:none; font-size:.95rem; }
+  #msg.ok { display:block; background:#e8f5e9; color:var(--ok); }
+  #msg.erro { display:block; background:#ffebee; color:var(--erro); }
+  table { width:100%; border-collapse:collapse; font-size:.85rem; }
+  td, th { padding:6px 4px; border-bottom:1px solid #eee; text-align:left; }
+  td.v { text-align:right; white-space:nowrap; }
+  details summary { cursor:pointer; font-weight:600; }
+  small { color:#666; }
+</style>
+</head>
+<body>
+<header>
+  <h1>💳 Lançar Despesa</h1>
+  <button class="peq" id="btnConta">Entrar</button>
+</header>
+
+<main>
+  <div id="msg"></div>
+
+  <div class="card">
+    <label for="sms">Colar SMS do banco (opcional)</label>
+    <textarea id="sms" placeholder="Compra aprovada no AZUL INFINITE - LOJA valor R$ 50,00 e 27/11/2026 as 14h30"></textarea>
+    <button class="sec" id="btnLerSms" type="button">Preencher a partir do SMS</button>
+  </div>
+
+  <form class="card" id="form">
+    <div class="linha">
+      <div><label for="data">Data</label><input type="date" id="data" required></div>
+      <div><label for="valor">Valor (R$)</label><input type="text" id="valor" inputmode="decimal" placeholder="0,00" required></div>
+    </div>
+
+    <label for="descricao">Descrição / Loja</label>
+    <input type="text" id="descricao" required>
+
+    <label for="categoria">Categoria</label>
+    <select id="categoria">
+      <option>Alimentação</option><option>Mercado</option><option>Transporte</option>
+      <option>Combustível</option><option>Moradia</option><option>Saúde</option>
+      <option>Educação</option><option>Lazer</option><option>Filhos</option>
+      <option>Vestuário</option><option>Assinaturas</option><option>Outros</option>
+    </select>
+
+    <label for="pagamento">Forma de pagamento</label>
+    <select id="pagamento">
+      <option>Cartão Azul Infinite</option><option>Pix</option><option>Débito</option><option>Dinheiro</option><option>Boleto</option>
+    </select>
+
+    <label for="obs">Observação</label>
+    <input type="text" id="obs">
+
+    <button type="submit" id="btnSalvar">Salvar na planilha</button>
+  </form>
+
+  <div class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <strong>Últimos lançamentos</strong>
+      <button class="sec" style="width:auto;margin:0;padding:6px 12px" id="btnAtualizar" type="button">Atualizar</button>
+    </div>
+    <table id="ultimos"><tbody><tr><td><small>Entre na conta para ver.</small></td></tr></tbody></table>
+  </div>
+
+  <details class="card">
+    <summary>⚙️ Configurações</summary>
+    <label for="cfgClient">Application (client) ID do Azure</label>
+    <input type="text" id="cfgClient" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx">
+    <label for="cfgArquivo">Caminho do arquivo no OneDrive</label>
+    <input type="text" id="cfgArquivo" value="Despesas.xlsx">
+    <small>Ex.: Despesas.xlsx ou Financeiro/Plano Financeiro.xlsx</small>
+    <label for="cfgTabela">Nome da tabela no Excel</label>
+    <input type="text" id="cfgTabela" value="Despesas">
+    <button class="sec" id="btnCfg" type="button">Salvar configurações</button>
+  </details>
+</main>
+
+<script>
+// ===== Configurações (ficam salvas neste navegador) =====
+const CFG_KEY = "cfgDespesas";
+function lerCfg() {
+  try { return JSON.parse(localStorage.getItem(CFG_KEY)) || {}; } catch { return {}; }
+}
+const cfg = Object.assign({ clientId:"", arquivo:"Despesas.xlsx", tabela:"Despesas" }, lerCfg());
+document.getElementById("cfgClient").value = cfg.clientId;
+document.getElementById("cfgArquivo").value = cfg.arquivo;
+document.getElementById("cfgTabela").value = cfg.tabela;
+
+document.getElementById("btnCfg").onclick = () => {
+  cfg.clientId = document.getElementById("cfgClient").value.trim();
+  cfg.arquivo = document.getElementById("cfgArquivo").value.trim();
+  cfg.tabela = document.getElementById("cfgTabela").value.trim();
+  try { localStorage.setItem(CFG_KEY, JSON.stringify(cfg)); } catch {}
+  location.reload();
+};
+
+// ===== Mensagens =====
+function aviso(texto, tipo = "ok") {
+  const el = document.getElementById("msg");
+  el.textContent = texto; el.className = tipo;
+  if (tipo === "ok") setTimeout(() => el.className = "", 4000);
+}
+
+// ===== Login Microsoft (MSAL) =====
+const ESCOPOS = ["Files.ReadWrite", "User.Read"];
+let msal = null, conta = null;
+
+async function iniciarMsal() {
+  if (!cfg.clientId) {
+    aviso("Abra ⚙️ Configurações e informe o Client ID do Azure.", "erro");
+    return;
+  }
+  msal = new msal_lib.PublicClientApplication({
+    auth: {
+      clientId: cfg.clientId,
+      authority: "https://login.microsoftonline.com/common",
+      redirectUri: location.origin + location.pathname
+    },
+    cache: { cacheLocation: "localStorage" }
+  });
+  await msal.initialize();
+  const r = await msal.handleRedirectPromise();
+  conta = r?.account || msal.getAllAccounts()[0] || null;
+  atualizarBotaoConta();
+  if (conta) carregarUltimos();
+}
+const msal_lib = window.msal;
+
+function atualizarBotaoConta() {
+  document.getElementById("btnConta").textContent = conta ? "Sair" : "Entrar";
+}
+
+document.getElementById("btnConta").onclick = () => {
+  if (!msal) return iniciarMsal();
+  if (conta) msal.logoutRedirect({ account: conta });
+  else msal.loginRedirect({ scopes: ESCOPOS });
+};
+
+async function token() {
+  if (!conta) { msal.loginRedirect({ scopes: ESCOPOS }); throw new Error("Faça login"); }
+  try {
+    return (await msal.acquireTokenSilent({ scopes: ESCOPOS, account: conta })).accessToken;
+  } catch {
+    msal.acquireTokenRedirect({ scopes: ESCOPOS, account: conta });
+    throw new Error("Renovando login…");
+  }
+}
+
+// ===== Microsoft Graph: Excel =====
+function urlTabela() {
+  const caminho = cfg.arquivo.split("/").map(encodeURIComponent).join("/");
+  return `https://graph.microsoft.com/v1.0/me/drive/root:/${caminho}:/workbook/tables/${encodeURIComponent(cfg.tabela)}`;
+}
+
+async function graph(url, opcoes = {}) {
+  const resp = await fetch(url, {
+    ...opcoes,
+    headers: { Authorization: "Bearer " + await token(), "Content-Type": "application/json" }
+  });
+  if (!resp.ok) {
+    const e = await resp.json().catch(() => ({}));
+    throw new Error(e?.error?.message || ("Erro " + resp.status));
+  }
+  return resp.json();
+}
+
+// Data -> número de série do Excel (assim a coluna vira data de verdade)
+function dataParaSerial(iso) {
+  const [a, m, d] = iso.split("-").map(Number);
+  return (Date.UTC(a, m - 1, d) - Date.UTC(1899, 11, 30)) / 86400000;
+}
+function serialParaTexto(n) {
+  if (typeof n !== "number") return n;
+  const dt = new Date(Date.UTC(1899, 11, 30) + n * 86400000);
+  return dt.toISOString().slice(0, 10).split("-").reverse().join("/");
+}
+function paraNumero(txt) {
+  txt = String(txt).replace(/[R$\s]/g, "");
+  if (txt.includes(",")) txt = txt.replace(/\./g, "").replace(",", ".");
+  return parseFloat(txt);
+}
+const brl = v => Number(v).toLocaleString("pt-BR", { style:"currency", currency:"BRL" });
+
+// ===== Salvar =====
+document.getElementById("form").onsubmit = async ev => {
+  ev.preventDefault();
+  const btn = document.getElementById("btnSalvar");
+  const valor = paraNumero(document.getElementById("valor").value);
+  if (isNaN(valor)) return aviso("Valor inválido.", "erro");
+
+  // Ordem das colunas da tabela: Data | Descrição | Categoria | Valor | Pagamento | Observação
+  const linha = [
+    dataParaSerial(document.getElementById("data").value),
+    document.getElementById("descricao").value.trim(),
+    document.getElementById("categoria").value,
+    valor,
+    document.getElementById("pagamento").value,
+    document.getElementById("obs").value.trim()
+  ];
+
+  btn.disabled = true; btn.textContent = "Salvando…";
+  try {
+    await graph(urlTabela() + "/rows/add", { method:"POST", body: JSON.stringify({ values:[linha] }) });
+    aviso(`✅ ${linha[1]} — ${brl(valor)} salvo!`);
+    ev.target.reset(); hoje();
+    document.getElementById("sms").value = "";
+    carregarUltimos();
+  } catch (e) {
+    aviso("Não foi possível salvar: " + e.message, "erro");
+  } finally {
+    btn.disabled = false; btn.textContent = "Salvar na planilha";
+  }
+};
+
+// ===== Últimos lançamentos =====
+async function carregarUltimos() {
+  const corpo = document.querySelector("#ultimos tbody");
+  try {
+    const dados = await graph(urlTabela() + "/rows");
+    const linhas = dados.value.slice(-8).reverse();
+    corpo.innerHTML = linhas.length ? "" : "<tr><td><small>Nenhum lançamento ainda.</small></td></tr>";
+    for (const r of linhas) {
+      const [d, desc, cat, v] = r.values[0];
+      const tr = document.createElement("tr");
+      tr.innerHTML = `<td>${serialParaTexto(d)}</td><td></td><td></td><td class="v">${brl(v)}</td>`;
+      tr.children[1].textContent = desc; tr.children[2].textContent = cat;
+      corpo.appendChild(tr);
+    }
+  } catch (e) {
+    corpo.innerHTML = "";
+    const td = document.createElement("td");
+    td.innerHTML = "<small></small>"; td.firstChild.textContent = "Erro: " + e.message;
+    corpo.appendChild(document.createElement("tr")).appendChild(td);
+  }
+}
+document.getElementById("btnAtualizar").onclick = carregarUltimos;
+
+// ===== Ler SMS do cartão Azul =====
+// "Compra aprovada no AZUL INFINITE - LOJA valor R$ X e DD/MM/AAAA as HHhMM"
+// "Pre Autorização aprovada no seu azul infinite final 0000 LOJA valor R$ X em DD/MM as HHhMM"
+document.getElementById("btnLerSms").onclick = () => {
+  const sms = document.getElementById("sms").value.replace(/\s+/g, " ").trim();
+  const re = /aprovada no (?:seu )?azul infinite(?: final \d{4})?\s*-?\s*(.+?)\s+valor\s+R\$\s*([\d.,]+)\s+(?:e|em)\s+(\d{2})\/(\d{2})(?:\/(\d{4}))?/i;
+  const m = sms.match(re);
+  if (!m) return aviso("Não reconheci o formato do SMS.", "erro");
+  const ano = m[5] || new Date().getFullYear();
+  document.getElementById("descricao").value = m[1].trim();
+  document.getElementById("valor").value = m[2];
+  document.getElementById("data").value = `${ano}-${m[4]}-${m[3]}`;
+  document.getElementById("pagamento").value = "Cartão Azul Infinite";
+  if (/pr[eé].?autoriza/i.test(sms)) document.getElementById("obs").value = "Pré-autorização";
+  aviso("SMS lido. Confira a categoria e salve.");
+};
+
+// ===== Início =====
+function hoje() {
+  const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+  document.getElementById("data").value = d.toISOString().slice(0, 10);
+}
+hoje();
+iniciarMsal().catch(e => aviso("Erro no login: " + e.message, "erro"));
+</script>
+</body>
+</html>
