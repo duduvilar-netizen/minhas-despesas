@@ -1191,52 +1191,75 @@ function desenharEmpresaPessoa(pessoa, L, im, meses) {
 // ===================================================================
 // FATURAS (aba Cartões e PIX)
 // ===================================================================
-const fat = { carregado: false, mes: null, resumo: null, cartao: null };
+const fat = { carregado: false, mes: null, resumo: null, cartao: null, base: null };
 $("fatMes").onchange = () => { fat.mes = $("fatMes").value; fat.cartao = null; carregarResumoFatura(); };
+
+// Lê a BASE auxiliar da aba Cartões e PIX (colunas DA:DL) e calcula tudo aqui,
+// sem trocar o mês na planilha.
+// DA Competência | DB Pessoa | DC Conta | DD Forma | DE Descrição | DF Categoria | DG Valor |
+// DH Tipo | DI Origem | DJ Grupo | DK Natureza | DL Mês de impacto
+async function carregarBaseFaturas() {
+  const [rotulos, meses, base] = await Promise.all([
+    lerIntervaloSemSessao("Cartões e PIX", "A6:B30"),
+    lerIntervaloSemSessao("Cartões e PIX", "CY5:CZ80"),
+    lerIntervaloSemSessao("Cartões e PIX", "DA5:DL6000")
+  ]);
+  const i0 = rotulos.findIndex(r => String(r[0]).trim() === "Cartão / forma");
+  const itens = [];
+  for (let i = i0 + 1; i0 >= 0 && i < rotulos.length; i++) {
+    const nome = String(rotulos[i][0]).trim();
+    if (!nome || nome.toUpperCase() === "TOTAL") break;
+    itens.push({ nome, campo: Number(rotulos[i][1]) === 4 ? "forma" : "conta" });
+  }
+  const listaMeses = meses.map(r => ({ txt: typeof r[0] === "number" ? serialParaMes(r[0]) : String(r[0]).trim(), data: r[1] }))
+    .filter(m => m.txt);
+  const linhas = base.filter(r => r[2] !== "" || r[3] !== "").map(r => ({
+    pessoa: String(r[1]).trim(), conta: String(r[2]).trim(), forma: String(r[3]).trim(),
+    desc: String(r[4]), cat: String(r[5]).trim(), val: num(r[6]), mesImp: typeof r[11] === "number" ? Math.round(r[11]) : r[11]
+  }));
+  fat.base = { itens, listaMeses, linhas };
+}
+async function lerIntervaloSemSessao(aba, end) {
+  return (await graph(`${urlAba(aba)}/range(address='${end}')?$select=values`)).values;
+}
+function linhasDoMes() {
+  const m = fat.base.listaMeses.find(x => x.txt === fat.mes);
+  if (!m || fat.mes === "Todos" || typeof m.data !== "number") return fat.base.linhas;
+  const alvo = Math.round(m.data);
+  return fat.base.linhas.filter(l => l.mesImp === alvo);
+}
+const pertence = (l, it) => it.campo === "forma" ? l.forma === it.nome : l.conta === it.nome;
 
 async function carregarFaturas() {
   const alvo = $("fatConteudo");
-  alvo.innerHTML = '<div class="card carregando">Lendo as faturas…</div>';
+  alvo.innerHTML = '<div class="card carregando">Lendo os lançamentos dos cartões…</div>';
   try {
-    await abrirSessao();
-    const lista = (await lerIntervalo("Cartões e PIX", "CY5:CY80")).map(r => typeof r[0] === "number" ? serialParaMes(r[0]) : String(r[0]).trim()).filter(Boolean);
-    const b3 = (await lerIntervalo("Cartões e PIX", "B3"))[0][0];
-    const atual = typeof b3 === "number" ? serialParaMes(b3) : String(b3).trim();
+    if (!fat.base) await carregarBaseFaturas();
+    const lista = fat.base.listaMeses.map(m => m.txt);
     const sel = $("fatMes"); sel.innerHTML = "";
     lista.forEach(m => sel.add(new Option(m === "Todos" ? "Todos os meses" : m, m)));
     const d = new Date(); const prox = MESES[(d.getMonth() + 1) % 12] + "/" + String(d.getFullYear() + (d.getMonth() === 11 ? 1 : 0)).slice(2);
-    fat.mes = fat.mes || (lista.includes(prox) ? prox : lista.includes(atual) ? atual : lista[1] || lista[0]);
+    if (!fat.mes || !lista.includes(fat.mes)) fat.mes = lista.includes(prox) ? prox : lista[1] || lista[0];
     sel.value = fat.mes;
     fat.carregado = true;
-    await carregarResumoFatura();
+    carregarResumoFatura();
   } catch (e) {
     alvo.innerHTML = ""; const x = document.createElement("div"); x.className = "card carregando";
     x.textContent = "Erro: " + e.message; alvo.appendChild(x);
   }
 }
 
-async function carregarResumoFatura() {
-  const alvo = $("fatConteudo");
-  alvo.innerHTML = '<div class="card carregando">Calculando ' + fat.mes + '… (a planilha é grande, pode levar alguns segundos)</div>';
-  try {
-    await escrever("Cartões e PIX", "B3", fat.mes);
-    const v = await lerIntervalo("Cartões e PIX", "A1:F30");
-    const i0 = v.findIndex(r => String(r[0]).trim() === "Cartão / forma");
-    if (i0 < 0) throw new Error("não encontrei o resumo na aba Cartões e PIX.");
-    const pessoas = v[i0].slice(2, 4).map(String);
-    const itens = []; let total = null;
-    for (let i = i0 + 1; i < v.length; i++) {
-      const nome = String(v[i][0]).trim(); if (!nome) break;
-      const it = { nome, p1: num(v[i][2]), p2: num(v[i][3]), tot: num(v[i][4]), n: num(v[i][5]) };
-      if (nome.toUpperCase() === "TOTAL") { total = it; break; }
-      itens.push(it);
-    }
-    fat.resumo = { pessoas, itens, total };
-    desenharResumoFatura();
-  } catch (e) {
-    alvo.innerHTML = ""; const x = document.createElement("div"); x.className = "card carregando";
-    x.textContent = "Erro: " + e.message; alvo.appendChild(x);
-  }
+function carregarResumoFatura() {
+  const ls = linhasDoMes(), pessoas = cfg.pessoas.slice(0, 2);
+  const itens = fat.base.itens.map(it => {
+    const doItem = ls.filter(l => pertence(l, it));
+    const soma = p => doItem.filter(l => l.pessoa === p).reduce((a, l) => a + l.val, 0);
+    const p1 = soma(pessoas[0]), p2 = soma(pessoas[1]);
+    return { nome: it.nome, p1, p2, tot: p1 + p2, n: doItem.length };
+  });
+  const total = itens.reduce((a, i) => ({ p1: a.p1 + i.p1, p2: a.p2 + i.p2, tot: a.tot + i.tot, n: a.n + i.n }), { p1: 0, p2: 0, tot: 0, n: 0 });
+  fat.resumo = { pessoas, itens, total };
+  desenharResumoFatura();
 }
 
 function desenharResumoFatura() {
@@ -1264,28 +1287,17 @@ function desenharResumoFatura() {
   alvo.appendChild(c2);
 }
 
-async function abrirCartao(nome) {
+function abrirCartao(nome) {
   fat.cartao = nome;
-  const alvo = $("fatConteudo");
-  alvo.innerHTML = '<div class="card carregando">Abrindo ' + nome + '…</div>';
-  try {
-    await escrever("Cartões e PIX", "A19", nome);
-    const v = await lerIntervalo("Cartões e PIX", "A17:J600");
-    const iH = v.findIndex(r => String(r[0]).trim() === "Mês da despesa");
-    if (iH < 0) throw new Error("não encontrei a lista de lançamentos.");
-    const lanc = [], cats = [];
-    for (let i = iH + 1; i < v.length; i++) {
-      const r = v[i];
-      if (String(r[1]).trim() || num(r[4])) lanc.push({ mes: serialParaMes(r[0]), desc: String(r[1]), pes: String(r[2]), cat: String(r[3]).trim(), val: num(r[4]) });
-      if (String(r[6]).trim()) cats.push({ cat: String(r[6]).trim(), val: num(r[7]), pct: num(r[8]), n: num(r[9]) });
-      if (!String(r[1]).trim() && !String(r[6]).trim() && i > iH + 3) break;
-    }
-    fat.detalhe = { nome, lanc, cats };
-    desenharCartao(null);
-  } catch (e) {
-    alvo.innerHTML = ""; const x = document.createElement("div"); x.className = "card carregando";
-    x.textContent = "Erro: " + e.message; alvo.appendChild(x);
-  }
+  const it = fat.base.itens.find(i => i.nome === nome) || { nome, campo: "conta" };
+  const doCartao = linhasDoMes().filter(l => pertence(l, it))
+    .sort((a, b) => (b.mesImp || 0) - (a.mesImp || 0));
+  const lanc = doCartao.map(l => ({ mes: serialParaMes(l.mesImp), desc: l.desc, pes: l.pessoa, cat: l.cat, val: l.val }));
+  const porCat = {};
+  lanc.forEach(l => { const c = l.cat || "(sem categoria)"; porCat[c] ||= { cat: c, val: 0, n: 0 }; porCat[c].val += l.val; porCat[c].n++; });
+  const cats = Object.values(porCat).sort((a, b) => b.val - a.val);
+  fat.detalhe = { nome, lanc, cats };
+  desenharCartao(null);
 }
 
 function desenharCartao(filtro) {
@@ -1342,7 +1354,7 @@ function desenharCartao(filtro) {
 }
 
 // depois de salvar ou excluir, as previsões precisam ser recalculadas
-function invalidarVisoes() { prev.carregado = false; fat.carregado = false; sessao = null; }
+function invalidarVisoes() { prev.carregado = false; fat.carregado = false; fat.base = null; sessao = null; }
 
 // ===== Início =====
 function hoje() {
