@@ -33,6 +33,7 @@
   #msg { padding:12px; border-radius:8px; margin-bottom:16px; display:none; font-size:.95rem; }
   #msg.ok { display:block; background:#e8f5e9; color:var(--ok); }
   #msg.erro { display:block; background:#ffebee; color:var(--erro); }
+  .info-auto { margin-top:10px; padding:10px 12px; background:#f0f4f8; border-radius:8px; font-size:.88rem; color:#333; display:none; }
   #fonteListas { font-size:.8rem; color:#666; margin-top:10px; }
   html { -webkit-text-size-adjust:100%; }
   header { padding-top:calc(14px + env(safe-area-inset-top)); }
@@ -94,18 +95,26 @@
       <label><input type="radio" name="tipo" value="Outros">🔁 Invest./Transf.</label>
     </div>
 
-    <div class="linha">
-      <div><label for="quem">Quem está lançando</label><select id="quem"></select></div>
-      <div><label for="pessoa" id="lblPessoa">De quem é a despesa</label><select id="pessoa"></select></div>
-    </div>
+    <label>Quem está lançando (responsável)</label>
+    <div class="seg" id="segQuem"></div>
 
     <div class="linha">
       <div><label for="data" id="lblData">Data da compra</label><input type="date" id="data" required></div>
       <div><label for="valor">Valor total</label><div class="valorBox"><span>R$</span><input type="text" id="valor" inputmode="numeric" placeholder="0,00" autocomplete="off" required></div></div>
     </div>
 
-    <label for="conta" id="lblConta">Cartão / Conta</label>
-    <select id="conta"></select>
+    <div id="boxForma">
+      <label>Forma de pagamento</label>
+      <div class="seg">
+        <label><input type="radio" name="forma" value="Cartão" checked>💳 Cartão</label>
+        <label><input type="radio" name="forma" value="PIX">⚡ PIX / Débito</label>
+      </div>
+    </div>
+    <div id="boxCartao">
+      <label for="conta">Qual cartão</label>
+      <select id="conta"></select>
+    </div>
+    <div id="contaAuto" class="info-auto"></div>
 
     <label for="categoria">Categoria</label>
     <select id="categoria"></select>
@@ -238,8 +247,20 @@ function grupos(sel, mapa, vazio) {
   if ([...sel.options].some(o => o.value === atual)) sel.value = atual;
 }
 
-opcoes($("quem"), cfg.pessoas, cfg.ultimoQuem);
-opcoes($("pessoa"), cfg.pessoas, cfg.ultimaPessoa);
+// Botões de "quem está lançando"
+(function () {
+  const box = $("segQuem");
+  const escolhido = cfg.pessoas.includes(cfg.ultimoQuem) ? cfg.ultimoQuem : cfg.pessoas[0];
+  cfg.pessoas.forEach(p => {
+    const l = document.createElement("label");
+    l.innerHTML = '<input type="radio" name="quem">';
+    l.firstChild.value = p; l.firstChild.checked = p === escolhido;
+    l.append(p); box.appendChild(l);
+  });
+  box.querySelectorAll("input").forEach(r => r.onchange = () => { montarContas(); mostrarContaAuto(); });
+})();
+function quem() { return (document.querySelector('input[name="quem"]:checked') || {}).value || ""; }
+function forma() { return document.querySelector('input[name="forma"]:checked').value; }
 for (let i = 2; i <= 24; i++) $("qtdParcelas").add(new Option(i + "x", i));
 
 function tipo() { return document.querySelector('input[name="tipo"]:checked').value; }
@@ -255,14 +276,42 @@ function montarCategorias() {
   grupos($("categoria"), mapa, "Escolha a categoria…");
 }
 function montarContas() {
-  const mapa = {};
-  for (const [conta, tp, tit] of LISTAS.contas) {
-    const g = (tp === "Cartão" ? "💳 Cartões" : "🏦 Contas / PIX") + " – " + (tit || "Outros");
-    (mapa[g] ||= []).push([conta]);
+  const q = quem(), mapa = {};
+  const cartoes = LISTAS.contas.filter(c => c[1] === "Cartão");
+  const titulares = [...new Set(cartoes.map(c => c[2] || "Outros"))]
+    .sort((a, b) => (a === q ? -1 : b === q ? 1 : a.localeCompare(b)));
+  titulares.forEach(t => mapa["Cartões de " + t] = cartoes.filter(c => (c[2] || "Outros") === t).map(c => [c[0]]));
+  grupos($("conta"), mapa, "Escolha o cartão…");
+}
+// Conta automática da pessoa: PIX para pagamentos, conta corrente para receitas
+function contaAutomatica(tipoUso) {
+  const q = quem();
+  const contas = LISTAS.contas.filter(c => c[1] !== "Cartão" && c[2] === q);
+  const pix = contas.find(c => /pix/i.test(c[0]));
+  const corrente = contas.find(c => !/pix/i.test(c[0]));
+  const escolha = tipoUso === "pix" ? (pix || corrente) : (corrente || pix);
+  return escolha ? escolha[0] : "";
+}
+function contaFinal() {
+  const t = tipo();
+  if (t === "Despesa" && forma() === "Cartão") return $("conta").value;
+  return contaAutomatica(t === "Despesa" ? "pix" : "conta");
+}
+function mostrarContaAuto() {
+  const t = tipo(), el = $("contaAuto");
+  const cartao = t === "Despesa" && forma() === "Cartão";
+  $("boxCartao").style.display = cartao ? "block" : "none";
+  if (cartao) {
+    const c = LISTAS.contas.find(x => x[0] === $("conta").value);
+    el.style.display = c ? "block" : "none";
+    if (c) el.textContent = `💳 Cartão de ${c[2] || "—"}`;
+  } else {
+    const c = contaFinal();
+    el.style.display = "block";
+    el.textContent = c
+      ? (t === "Despesa" ? `⚡ Sai da conta: ${c}` : `🏦 Entra na conta: ${c}`)
+      : `Não encontrei uma conta de ${quem()} na tblContas.`;
   }
-  const ordem = Object.keys(mapa).sort((a, b) => a.split(" – ")[1].localeCompare(b.split(" – ")[1]) || (a < b ? -1 : 1));
-  const ord = {}; ordem.forEach(k => ord[k] = mapa[k]);
-  grupos($("conta"), ord, tipo() === "Despesa" ? "Escolha o cartão ou conta…" : "(opcional)");
 }
 function tipoConta(nome) { return (LISTAS.contas.find(c => c[0] === nome) || [])[1] || ""; }
 
@@ -270,16 +319,20 @@ function atualizarTipo() {
   const t = tipo();
   $("topo").className = t === "Receita" ? "rec" : t === "Outros" ? "out" : "";
   $("titulo").textContent = t === "Receita" ? "💰 Lançar Receita" : t === "Outros" ? "🔁 Investimento / Transferência" : "💳 Lançar Despesa";
-  $("lblPessoa").textContent = t === "Receita" ? "De quem é a receita" : t === "Outros" ? "Pessoa" : "Quem usou / de quem é";
   $("lblData").textContent = t === "Despesa" ? "Data da compra" : "Data";
-  $("lblConta").textContent = t === "Receita" ? "Conta que recebeu" : "Cartão / Conta";
+  $("boxForma").style.display = t === "Despesa" ? "block" : "none";
   $("lblDescricao").textContent = t === "Receita" ? "Descrição (quem pagou / origem)" : "Descrição (loja / estabelecimento)";
   $("lblOque").textContent = t === "Receita" ? "Observação (opcional)" : "O que comprei (opcional)";
-  $("boxParcelado").style.display = t === "Despesa" ? "block" : "none";
   if (t !== "Despesa") document.querySelector('input[name="parcelado"][value="Não"]').checked = true;
-  montarCategorias(); montarContas(); atualizarParcelas();
+  montarCategorias(); montarContas(); atualizarParcelas(); mostrarContaAuto();
 }
+document.querySelectorAll('input[name="forma"]').forEach(r => r.onchange = () => {
+  if (forma() !== "Cartão") document.querySelector('input[name="parcelado"][value="Não"]').checked = true;
+  atualizarParcelas(); mostrarContaAuto();
+});
+$("conta").onchange = mostrarContaAuto;
 function atualizarParcelas() {
+  $("boxParcelado").style.display = tipo() === "Despesa" && forma() === "Cartão" ? "block" : "none";
   $("boxParcelas").style.display = parcelado() ? "block" : "none";
   const total = paraNumero($("valor").value), n = Number($("qtdParcelas").value);
   $("resumoParcela").textContent = parcelado() && !isNaN(total)
@@ -418,7 +471,7 @@ async function carregarListas() {
     if (categorias.length && contas.length) {
       LISTAS = { categorias, contas };
       cfg.cache = LISTAS; gravarCfg();
-      montarCategorias(); montarContas();
+      montarCategorias(); montarContas(); mostrarContaAuto();
       $("fonteListas").textContent = `✓ ${categorias.length} categorias e ${contas.length} cartões/contas lidos da planilha.`;
     }
   } catch (e) {
@@ -444,11 +497,12 @@ $("form").onsubmit = async ev => {
   const total = paraNumero($("valor").value);
   if (isNaN(total) || total <= 0) return aviso("Valor inválido.", "erro");
   if (!$("categoria").value) return aviso("Escolha a categoria.", "erro");
-  if (t === "Despesa" && !$("conta").value) return aviso("Escolha o cartão ou a conta.", "erro");
+  if (!quem()) return aviso("Escolha quem está lançando.", "erro");
+  if (t === "Despesa" && forma() === "Cartão" && !$("conta").value) return aviso("Escolha o cartão.", "erro");
 
   const d = {
-    data: dataParaSerial($("data").value), pessoa: $("pessoa").value, cat: $("categoria").value,
-    desc: $("descricao").value.trim(), conta: $("conta").value, oque: $("oque").value.trim(), quem: $("quem").value,
+    data: dataParaSerial($("data").value), pessoa: quem(), cat: $("categoria").value,
+    desc: $("descricao").value.trim(), conta: contaFinal(), oque: $("oque").value.trim(), quem: quem(),
     n: t === "Despesa" ? (parcelado() ? Number($("qtdParcelas").value) : 1) : (t === "Receita" ? "" : 1)
   };
 
@@ -470,7 +524,7 @@ $("form").onsubmit = async ev => {
 
     const txt = t === "Despesa" && d.n > 1 ? `${d.n}x de ${brl(Math.round(total / d.n * 100) / 100)} (total ${brl(total)})` : brl(total);
     aviso(`✅ ${t === "Outros" ? "Lançamento" : t}: ${d.desc} — ${txt} salvo no Plano Financeiro!`);
-    cfg.ultimoQuem = d.quem; cfg.ultimaPessoa = d.pessoa; gravarCfg();
+    cfg.ultimoQuem = d.quem; gravarCfg();
     ["descricao", "valor", "oque", "sms"].forEach(id => $(id).value = "");
     $("categoria").value = "";
     document.querySelector('input[name="parcelado"][value="Não"]').checked = true;
@@ -578,11 +632,13 @@ $("btnLerSms").onclick = () => {
   $("descricao").value = m[1].trim();
   $("valor").value = formatarValor(paraNumero(m[2]));
   $("data").value = `${ano}-${m[4]}-${m[3]}`;
-  const azul = LISTAS.contas.find(c => /azul/i.test(c[0]));
+  document.querySelector('input[name="forma"][value="Cartão"]').checked = true;
+  const azul = LISTAS.contas.find(c => c[1] === "Cartão" && /azul/i.test(c[0]));
   if (azul) $("conta").value = azul[0];
+  mostrarContaAuto();
   if (/pr[eé].?autoriza/i.test(sms)) $("oque").value = "Pré-autorização";
   atualizarParcelas();
-  aviso("SMS lido. Confira quem usou, escolha a categoria e salve.");
+  aviso("SMS lido. Confira quem está lançando, escolha a categoria e salve.");
 };
 
 // ===== Início =====
