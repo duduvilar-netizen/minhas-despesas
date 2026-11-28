@@ -4,36 +4,46 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<title>Lançar Despesa</title>
+<title>Lançar no Plano Financeiro</title>
 <style>
   :root { --cor:#0f6cbd; --fundo:#f4f6f8; --erro:#c62828; --ok:#2e7d32; }
   * { box-sizing:border-box; }
   body { margin:0; font-family:-apple-system,Segoe UI,Roboto,sans-serif; background:var(--fundo); color:#222; }
-  header { background:var(--cor); color:#fff; padding:16px; display:flex; justify-content:space-between; align-items:center; }
+  header { background:var(--cor); color:#fff; padding:16px; display:flex; justify-content:space-between; align-items:center; position:sticky; top:0; z-index:5; transition:background .2s; }
+  header.rec { background:var(--ok); } header.out { background:#6a4fb3; }
   header h1 { font-size:1.15rem; margin:0; }
-  main { max-width:520px; margin:0 auto; padding:16px; }
+  main { max-width:560px; margin:0 auto; padding:16px; }
   .card { background:#fff; border-radius:12px; padding:16px; margin-bottom:16px; box-shadow:0 1px 3px rgba(0,0,0,.08); }
+  .card h2 { font-size:1rem; margin:0; }
   label { display:block; font-size:.85rem; font-weight:600; margin:12px 0 4px; }
-  input, select, textarea { width:100%; padding:11px; font-size:16px; border:1px solid #ccd; border-radius:8px; background:#fff; }
+  input, select, textarea { width:100%; padding:11px; font-size:16px; border:1px solid #ccd; border-radius:8px; background:#fff; font-family:inherit; }
   textarea { min-height:70px; resize:vertical; }
   button { width:100%; padding:13px; font-size:16px; font-weight:600; border:0; border-radius:8px; background:var(--cor); color:#fff; margin-top:14px; cursor:pointer; }
   button.sec { background:#e3e8ee; color:#222; }
   button.peq { width:auto; padding:8px 12px; font-size:14px; margin:0; background:rgba(255,255,255,.2); }
   button:disabled { opacity:.5; }
-  .linha { display:flex; gap:10px; } .linha > div { flex:1; }
+  .linha { display:flex; gap:10px; } .linha > div { flex:1; min-width:0; }
+  .seg { display:flex; gap:8px; }
+  .seg label { flex:1; margin:0; padding:10px 6px; border:1px solid #ccd; border-radius:8px; text-align:center; font-weight:600; cursor:pointer; font-size:.9rem; }
+  .seg input { display:none; }
+  .seg label:has(input:checked) { border-color:var(--cor); background:#e8f1fb; color:var(--cor); }
+  .tipo label:has(input[value="Receita"]:checked) { border-color:var(--ok); background:#e8f5e9; color:var(--ok); }
+  .tipo label:has(input[value="Outros"]:checked) { border-color:#6a4fb3; background:#f0ebfa; color:#6a4fb3; }
+  #boxParcelas { display:none; } #resumoParcela { font-size:.85rem; color:#555; margin-top:6px; }
   #msg { padding:12px; border-radius:8px; margin-bottom:16px; display:none; font-size:.95rem; }
   #msg.ok { display:block; background:#e8f5e9; color:var(--ok); }
   #msg.erro { display:block; background:#ffebee; color:var(--erro); }
-  table { width:100%; border-collapse:collapse; font-size:.85rem; }
-  td, th { padding:6px 4px; border-bottom:1px solid #eee; text-align:left; }
-  td.v { text-align:right; white-space:nowrap; }
+  #fonteListas { font-size:.8rem; color:#666; margin-top:10px; }
+  table { width:100%; border-collapse:collapse; font-size:.82rem; }
+  td { padding:6px 4px; border-bottom:1px solid #eee; vertical-align:top; }
+  td.v { text-align:right; white-space:nowrap; } td.rec { color:var(--ok); }
   details summary { cursor:pointer; font-weight:600; }
   small { color:#666; }
 </style>
 </head>
 <body>
-<header>
-  <h1>💳 Lançar Despesa</h1>
+<header id="topo">
+  <h1 id="titulo">💳 Lançar Despesa</h1>
   <button class="peq" id="btnConta">Entrar</button>
 </header>
 
@@ -41,42 +51,61 @@
   <div id="msg"></div>
 
   <div class="card">
-    <label for="sms">Colar SMS do banco (opcional)</label>
+    <label for="sms" style="margin-top:0">Colar SMS do banco (opcional)</label>
     <textarea id="sms" placeholder="Compra aprovada no AZUL INFINITE - LOJA valor R$ 50,00 e 27/11/2026 as 14h30"></textarea>
     <button class="sec" id="btnLerSms" type="button">Preencher a partir do SMS</button>
   </div>
 
   <form class="card" id="form">
-    <div class="linha">
-      <div><label for="data">Data</label><input type="date" id="data" required></div>
-      <div><label for="valor">Valor (R$)</label><input type="text" id="valor" inputmode="decimal" placeholder="0,00" required></div>
+    <label style="margin-top:0">Tipo</label>
+    <div class="seg tipo">
+      <label><input type="radio" name="tipo" value="Despesa" checked>💸 Despesa</label>
+      <label><input type="radio" name="tipo" value="Receita">💰 Receita</label>
+      <label><input type="radio" name="tipo" value="Outros">🔁 Invest./Transf.</label>
     </div>
 
-    <label for="descricao">Descrição / Loja</label>
-    <input type="text" id="descricao" required>
+    <div class="linha">
+      <div><label for="quem">Quem está lançando</label><select id="quem"></select></div>
+      <div><label for="pessoa" id="lblPessoa">De quem é a despesa</label><select id="pessoa"></select></div>
+    </div>
+
+    <div class="linha">
+      <div><label for="data" id="lblData">Data da compra</label><input type="date" id="data" required></div>
+      <div><label for="valor">Valor total (R$)</label><input type="text" id="valor" inputmode="decimal" placeholder="0,00" required></div>
+    </div>
+
+    <label for="conta" id="lblConta">Cartão / Conta</label>
+    <select id="conta"></select>
 
     <label for="categoria">Categoria</label>
-    <select id="categoria">
-      <option>Alimentação</option><option>Mercado</option><option>Transporte</option>
-      <option>Combustível</option><option>Moradia</option><option>Saúde</option>
-      <option>Educação</option><option>Lazer</option><option>Filhos</option>
-      <option>Vestuário</option><option>Assinaturas</option><option>Outros</option>
-    </select>
+    <select id="categoria"></select>
 
-    <label for="pagamento">Forma de pagamento</label>
-    <select id="pagamento">
-      <option>Cartão Azul Infinite</option><option>Pix</option><option>Débito</option><option>Dinheiro</option><option>Boleto</option>
-    </select>
+    <label for="descricao" id="lblDescricao">Descrição (loja / estabelecimento)</label>
+    <input type="text" id="descricao" required>
 
-    <label for="obs">Observação</label>
-    <input type="text" id="obs">
+    <div id="boxParcelado">
+      <label>Parcelado?</label>
+      <div class="seg">
+        <label><input type="radio" name="parcelado" value="Não" checked>Não</label>
+        <label><input type="radio" name="parcelado" value="Sim">Sim</label>
+      </div>
+      <div id="boxParcelas">
+        <label for="qtdParcelas">Nº de parcelas</label>
+        <select id="qtdParcelas"></select>
+        <div id="resumoParcela"></div>
+      </div>
+    </div>
 
-    <button type="submit" id="btnSalvar">Salvar na planilha</button>
+    <label for="oque" id="lblOque">O que comprei (opcional)</label>
+    <input type="text" id="oque" placeholder="Ex.: Roupas para Nanda">
+
+    <button type="submit" id="btnSalvar">Salvar no Plano Financeiro</button>
+    <div id="fonteListas"></div>
   </form>
 
   <div class="card">
     <div style="display:flex;justify-content:space-between;align-items:center">
-      <strong>Últimos lançamentos</strong>
+      <h2>Últimos lançamentos</h2>
       <button class="sec" style="width:auto;margin:0;padding:6px 12px" id="btnAtualizar" type="button">Atualizar</button>
     </div>
     <table id="ultimos"><tbody><tr><td><small>Entre na conta para ver.</small></td></tr></tbody></table>
@@ -87,45 +116,163 @@
     <label for="cfgClient">Application (client) ID do Azure</label>
     <input type="text" id="cfgClient" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx">
     <label for="cfgArquivo">Caminho do arquivo no OneDrive</label>
-    <input type="text" id="cfgArquivo" value="Despesas.xlsx">
-    <small>Ex.: Despesas.xlsx ou Financeiro/Plano Financeiro.xlsx</small>
-    <label for="cfgTabela">Nome da tabela no Excel</label>
-    <input type="text" id="cfgTabela" value="Despesas">
+    <input type="text" id="cfgArquivo">
+    <label for="cfgTabela">Tabela de lançamentos</label>
+    <input type="text" id="cfgTabela">
+    <small>Padrão: tblEntrada (aba Lançar). Categorias e cartões são lidos de tblCategorias e tblContas.</small>
+    <label for="cfgPessoas">Pessoas (uma por linha)</label>
+    <textarea id="cfgPessoas"></textarea>
     <button class="sec" id="btnCfg" type="button">Salvar configurações</button>
   </details>
 </main>
 
 <script>
-// ===== Configurações (ficam salvas neste navegador) =====
-const CFG_KEY = "cfgDespesas";
-function lerCfg() {
-  try { return JSON.parse(localStorage.getItem(CFG_KEY)) || {}; } catch { return {}; }
-}
-const cfg = Object.assign({ clientId:"", arquivo:"Despesas.xlsx", tabela:"Despesas" }, lerCfg());
-document.getElementById("cfgClient").value = cfg.clientId;
-document.getElementById("cfgArquivo").value = cfg.arquivo;
-document.getElementById("cfgTabela").value = cfg.tabela;
-
-document.getElementById("btnCfg").onclick = () => {
-  cfg.clientId = document.getElementById("cfgClient").value.trim();
-  cfg.arquivo = document.getElementById("cfgArquivo").value.trim();
-  cfg.tabela = document.getElementById("cfgTabela").value.trim();
-  try { localStorage.setItem(CFG_KEY, JSON.stringify(cfg)); } catch {}
-  location.reload();
+// ===== Listas de reserva (usadas só se não conseguir ler a planilha) =====
+const RESERVA = {
+  categorias: [
+    ["RECEITA EMPRESA","Receita","Receita"],["REEMBOLSO","Receita","Receita"],["AJUDA DE CUSTO","Receita","Receita"],
+    ["OUTRAS RECEITAS","Receita","Receita"],["ALUGUEL","Receita","Receita"],["REPASSE CONDOMÍNIO/IPTU","Receita","Receita"],
+    ["REPASSE ÁGUA E GÁS","Receita","Receita"],
+    ["APT SP","Fixo","Despesa"],["MORADIA","Fixo","Despesa"],["FUNCIONÁRIA","Fixo","Despesa"],["SAÚDE","Fixo","Despesa"],
+    ["EDUCAÇÃO DUDU","Fixo","Despesa"],["EDUCAÇÃO NANDA","Fixo","Despesa"],["IMPOSTOS","Fixo","Despesa"],
+    ["SUPERMERCADOS","Variável","Despesa"],["COMBUSTÍVEIS","Variável","Despesa"],["ALIMENTAÇÃO FORA DE CASA","Variável","Despesa"],
+    ["IFOOD","Variável","Despesa"],["CONSUMO","Variável","Despesa"],["CUSTOS VARIÁVEIS CASA","Variável","Despesa"],
+    ["STREAMING E CLOUD","Variável","Despesa"],["ENTERTENIMENTO E DIVERSÃO","Variável","Despesa"],["VIAGENS","Variável","Despesa"],
+    ["PRESENTES","Variável","Despesa"],["FARMÁCIA","Variável","Despesa"],["CUSTOS COM CARRO","Variável","Despesa"],
+    ["PEDÁGIO","Variável","Despesa"],["UBER","Variável","Despesa"],["FINANCEIROS","Variável","Despesa"],
+    ["CUSTOS REEMBOLSÁVEIS","Variável","Despesa"],["REEMBOLSO NO CARTÃO","Variável","Despesa"],["PADARIA","Variável","Despesa"],
+    ["IMPREVISTOS","Variável","Despesa"],
+    ["INVESTIMENTO","Investimento","Investimento"],["REPASSE ENTRE CONTAS","Transferência","Transferência"]
+  ],
+  contas: [
+    ["THE ESSENTIAL","Cartão","Dudu"],["AZUL VISA","Cartão","Dudu"],["VISA MÚLTIPLO","Cartão","Dudu"],
+    ["CARTÃO PÃO DE AÇÚCAR","Cartão","Dudu"],["Conta Corrente","Conta","Dudu"],["PIX (Dudu)","Conta","Dudu"],
+    ["C&A (Luana)","Cartão","Luana"],["NOVO CARD (Luana)","Cartão","Luana"],["NUBANK (Luana)","Cartão","Luana"],
+    ["Conta Luana","Conta","Luana"],["PIX (Luana)","Conta","Luana"],["Conta Empresa","Conta","Empresa"]
+  ]
 };
 
-// ===== Mensagens =====
-function aviso(texto, tipo = "ok") {
-  const el = document.getElementById("msg");
-  el.textContent = texto; el.className = tipo;
-  if (tipo === "ok") setTimeout(() => el.className = "", 4000);
+// ===== Configurações =====
+const CFG_KEY = "cfgPlanoFinanceiro";
+function lerJSON(k) { try { return JSON.parse(localStorage.getItem(k)) || {}; } catch { return {}; } }
+const antigo = lerJSON("cfgDespesas");
+const cfg = Object.assign({
+  clientId: antigo.clientId || "", arquivo: "Novo Plano Financeiro.xlsx", tabela: "tblEntrada",
+  pessoas: ["Dudu", "Luana"], ultimoQuem: "", ultimaPessoa: "", cache: null
+}, lerJSON(CFG_KEY));
+function gravarCfg() { try { localStorage.setItem(CFG_KEY, JSON.stringify(cfg)); } catch {} }
+
+const $ = id => document.getElementById(id);
+$("cfgClient").value = cfg.clientId;
+$("cfgArquivo").value = cfg.arquivo;
+$("cfgTabela").value = cfg.tabela;
+$("cfgPessoas").value = cfg.pessoas.join("\n");
+$("btnCfg").onclick = () => {
+  cfg.clientId = $("cfgClient").value.trim();
+  cfg.arquivo = $("cfgArquivo").value.trim();
+  cfg.tabela = $("cfgTabela").value.trim();
+  cfg.pessoas = $("cfgPessoas").value.split("\n").map(s => s.trim()).filter(Boolean);
+  cfg.cache = null; gravarCfg(); location.reload();
+};
+
+// Listas em uso: [nome, grupo, tipo] e [conta, tipo, titular]
+let LISTAS = cfg.cache || RESERVA;
+
+function opcoes(sel, itens, selecionado, vazio) {
+  sel.innerHTML = "";
+  if (vazio) sel.add(new Option(vazio, ""));
+  itens.forEach(i => sel.add(new Option(i, i)));
+  if (selecionado && itens.includes(selecionado)) sel.value = selecionado;
 }
+function grupos(sel, mapa, vazio) {
+  const atual = sel.value; sel.innerHTML = "";
+  if (vazio) sel.add(new Option(vazio, ""));
+  for (const [g, itens] of Object.entries(mapa)) {
+    if (!itens.length) continue;
+    const og = document.createElement("optgroup"); og.label = g;
+    itens.forEach(([v, t]) => og.appendChild(new Option(t || v, v)));
+    sel.appendChild(og);
+  }
+  if ([...sel.options].some(o => o.value === atual)) sel.value = atual;
+}
+
+opcoes($("quem"), cfg.pessoas, cfg.ultimoQuem);
+opcoes($("pessoa"), cfg.pessoas, cfg.ultimaPessoa);
+for (let i = 2; i <= 24; i++) $("qtdParcelas").add(new Option(i + "x", i));
+
+function tipo() { return document.querySelector('input[name="tipo"]:checked').value; }
+function parcelado() { return document.querySelector('input[name="parcelado"]:checked').value === "Sim"; }
+
+function montarCategorias() {
+  const t = tipo(), mapa = {};
+  for (const [nome, grupo, tp] of LISTAS.categorias) {
+    const ok = t === "Outros" ? (tp === "Investimento" || tp === "Transferência") : tp === t;
+    if (!ok) continue;
+    (mapa[grupo] ||= []).push([nome]);
+  }
+  grupos($("categoria"), mapa, "Escolha a categoria…");
+}
+function montarContas() {
+  const mapa = {};
+  for (const [conta, tp, tit] of LISTAS.contas) {
+    const g = (tp === "Cartão" ? "💳 Cartões" : "🏦 Contas / PIX") + " – " + (tit || "Outros");
+    (mapa[g] ||= []).push([conta]);
+  }
+  const ordem = Object.keys(mapa).sort((a, b) => a.split(" – ")[1].localeCompare(b.split(" – ")[1]) || (a < b ? -1 : 1));
+  const ord = {}; ordem.forEach(k => ord[k] = mapa[k]);
+  grupos($("conta"), ord, tipo() === "Despesa" ? "Escolha o cartão ou conta…" : "(opcional)");
+}
+function tipoConta(nome) { return (LISTAS.contas.find(c => c[0] === nome) || [])[1] || ""; }
+
+function atualizarTipo() {
+  const t = tipo();
+  $("topo").className = t === "Receita" ? "rec" : t === "Outros" ? "out" : "";
+  $("titulo").textContent = t === "Receita" ? "💰 Lançar Receita" : t === "Outros" ? "🔁 Investimento / Transferência" : "💳 Lançar Despesa";
+  $("lblPessoa").textContent = t === "Receita" ? "De quem é a receita" : t === "Outros" ? "Pessoa" : "Quem usou / de quem é";
+  $("lblData").textContent = t === "Despesa" ? "Data da compra" : "Data";
+  $("lblConta").textContent = t === "Receita" ? "Conta que recebeu" : "Cartão / Conta";
+  $("lblDescricao").textContent = t === "Receita" ? "Descrição (quem pagou / origem)" : "Descrição (loja / estabelecimento)";
+  $("lblOque").textContent = t === "Receita" ? "Observação (opcional)" : "O que comprei (opcional)";
+  $("boxParcelado").style.display = t === "Despesa" ? "block" : "none";
+  if (t !== "Despesa") document.querySelector('input[name="parcelado"][value="Não"]').checked = true;
+  montarCategorias(); montarContas(); atualizarParcelas();
+}
+function atualizarParcelas() {
+  $("boxParcelas").style.display = parcelado() ? "block" : "none";
+  const total = paraNumero($("valor").value), n = Number($("qtdParcelas").value);
+  $("resumoParcela").textContent = parcelado() && !isNaN(total)
+    ? `${n}x de ${brl(Math.round(total / n * 100) / 100)} — a planilha distribui as parcelas nos meses seguintes`
+    : "";
+}
+document.querySelectorAll('input[name="tipo"]').forEach(r => r.onchange = atualizarTipo);
+document.querySelectorAll('input[name="parcelado"]').forEach(r => r.onchange = atualizarParcelas);
+$("qtdParcelas").onchange = atualizarParcelas;
+$("valor").oninput = atualizarParcelas;
+
+// ===== Mensagens e utilidades =====
+function aviso(texto, tp = "ok") {
+  const el = $("msg"); el.textContent = texto; el.className = tp;
+  window.scrollTo({ top: 0, behavior: "smooth" });
+  if (tp === "ok") setTimeout(() => el.className = "", 5000);
+}
+function dataParaSerial(iso) {
+  const [a, m, d] = iso.split("-").map(Number);
+  return (Date.UTC(a, m - 1, d) - Date.UTC(1899, 11, 30)) / 86400000;
+}
+function serialParaTexto(n) {
+  if (typeof n !== "number") return n;
+  return new Date(Date.UTC(1899, 11, 30) + n * 86400000).toISOString().slice(0, 10).split("-").reverse().join("/");
+}
+function paraNumero(txt) {
+  txt = String(txt).replace(/[R$\s]/g, "");
+  if (txt.includes(",")) txt = txt.replace(/\./g, "").replace(",", ".");
+  return parseFloat(txt);
+}
+const brl = v => Number(v).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 
 // ===== Login Microsoft (MSAL) =====
 const ESCOPOS = ["Files.ReadWrite", "User.Read"];
 let msal = null, conta = null;
-
-// Carrega a biblioteca de login tentando vários endereços
 const FONTES_MSAL = [
   "https://cdn.jsdelivr.net/npm/@azure/msal-browser@2.38.3/lib/msal-browser.min.js",
   "https://unpkg.com/@azure/msal-browser@2.38.3/lib/msal-browser.min.js",
@@ -133,8 +280,7 @@ const FONTES_MSAL = [
 ];
 function carregarScript(src) {
   return new Promise((ok, falha) => {
-    const s = document.createElement("script");
-    s.src = src; s.onload = ok; s.onerror = falha;
+    const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = falha;
     document.head.appendChild(s);
   });
 }
@@ -147,61 +293,36 @@ async function carregarMsal() {
     throw new Error("não foi possível carregar a biblioteca de login da Microsoft. Verifique a internet ou desative bloqueadores de conteúdo.");
   return window.msal;
 }
-
 async function iniciarMsal() {
-  if (!cfg.clientId) {
-    aviso("Abra ⚙️ Configurações e informe o Client ID do Azure.", "erro");
-    return;
-  }
-  const msal_lib = await carregarMsal();
-  msal = new msal_lib.PublicClientApplication({
-    auth: {
-      clientId: cfg.clientId,
-      authority: "https://login.microsoftonline.com/common",
-      redirectUri: location.origin + location.pathname
-    },
+  if (!cfg.clientId) { aviso("Abra ⚙️ Configurações e informe o Client ID do Azure.", "erro"); return; }
+  const lib = await carregarMsal();
+  msal = new lib.PublicClientApplication({
+    auth: { clientId: cfg.clientId, authority: "https://login.microsoftonline.com/common", redirectUri: location.origin + location.pathname },
     cache: { cacheLocation: "localStorage" }
   });
   await msal.initialize();
   const r = await msal.handleRedirectPromise();
   conta = r?.account || msal.getAllAccounts()[0] || null;
-  atualizarBotaoConta();
-  if (conta) carregarUltimos();
+  $("btnConta").textContent = conta ? "Sair" : "Entrar";
+  if (conta) { carregarListas(); carregarUltimos(); }
 }
-
-function atualizarBotaoConta() {
-  document.getElementById("btnConta").textContent = conta ? "Sair" : "Entrar";
-}
-
-document.getElementById("btnConta").onclick = () => {
+$("btnConta").onclick = () => {
   if (!msal) return iniciarMsal();
-  if (conta) msal.logoutRedirect({ account: conta });
-  else msal.loginRedirect({ scopes: ESCOPOS });
+  if (conta) msal.logoutRedirect({ account: conta }); else msal.loginRedirect({ scopes: ESCOPOS });
 };
-
 async function token() {
   if (!conta) { msal.loginRedirect({ scopes: ESCOPOS }); throw new Error("Faça login"); }
-  try {
-    return (await msal.acquireTokenSilent({ scopes: ESCOPOS, account: conta })).accessToken;
-  } catch {
-    msal.acquireTokenRedirect({ scopes: ESCOPOS, account: conta });
-    throw new Error("Renovando login…");
-  }
+  try { return (await msal.acquireTokenSilent({ scopes: ESCOPOS, account: conta })).accessToken; }
+  catch { msal.acquireTokenRedirect({ scopes: ESCOPOS, account: conta }); throw new Error("Renovando login…"); }
 }
 
 // ===== Microsoft Graph: Excel =====
-function urlTabela() {
-  const caminho = cfg.arquivo.split("/").map(encodeURIComponent).join("/");
-  return `https://graph.microsoft.com/v1.0/me/drive/root:/${caminho}:/workbook/tables/${encodeURIComponent(cfg.tabela)}`;
-}
-
+function caminhoArquivo() { return cfg.arquivo.split("/").map(encodeURIComponent).join("/"); }
+function baseWorkbook() { return `https://graph.microsoft.com/v1.0/me/drive/root:/${caminhoArquivo()}:/workbook`; }
+const urlTabela = (nome = cfg.tabela) => `${baseWorkbook()}/tables/${encodeURIComponent(nome)}`;
 async function graphBruto(url, opcoes = {}) {
-  return fetch(url, {
-    ...opcoes,
-    headers: { Authorization: "Bearer " + await token(), "Content-Type": "application/json" }
-  });
+  return fetch(url, { ...opcoes, headers: { Authorization: "Bearer " + await token(), "Content-Type": "application/json" } });
 }
-
 async function graph(url, opcoes = {}) {
   const resp = await graphBruto(url, opcoes);
   if (!resp.ok) {
@@ -211,76 +332,103 @@ async function graph(url, opcoes = {}) {
   }
   return resp.json();
 }
-
-// Descobre se o problema é o arquivo ou a tabela
 async function diagnosticar() {
-  const caminho = cfg.arquivo.split("/").map(encodeURIComponent).join("/");
-  const base = "https://graph.microsoft.com/v1.0/me/drive/root:/" + caminho + ":";
-  const arq = await graphBruto(base);
+  const arq = await graphBruto(`https://graph.microsoft.com/v1.0/me/drive/root:/${caminhoArquivo()}:`);
   if (!arq.ok) {
-    const raiz = await graphBruto("https://graph.microsoft.com/v1.0/me/drive/root/children?$select=name&$top=200");
+    const raiz = await graphBruto("https://graph.microsoft.com/v1.0/me/drive/root/children?$select=name&$top=300");
     let lista = "";
     if (raiz.ok) {
-      const nomes = (await raiz.json()).value.map(i => i.name).filter(n => /\.xlsx?$/i.test(n));
-      lista = nomes.length ? " Planilhas na raiz do seu OneDrive: " + nomes.join(", ") + "." : " Não há planilhas na raiz do OneDrive.";
+      const nomes = (await raiz.json()).value.map(i => i.name).filter(n => /plano|planej/i.test(n) && /\.xlsx$/i.test(n));
+      if (nomes.length) lista = " Planilhas parecidas na raiz do OneDrive: " + nomes.join(", ") + ".";
     }
     return `Arquivo "${cfg.arquivo}" não encontrado no OneDrive.` + lista;
   }
-  const tabs = await graphBruto(base + "/workbook/tables?$select=name");
+  const tabs = await graphBruto(baseWorkbook() + "/tables?$select=name");
   if (tabs.ok) {
     const nomes = (await tabs.json()).value.map(t => t.name);
-    return nomes.length
-      ? `A planilha foi encontrada, mas não tem a tabela "${cfg.tabela}". Tabelas existentes: ${nomes.join(", ")}.`
-      : `A planilha foi encontrada, mas não tem nenhuma tabela. Selecione os cabeçalhos e use Inserir → Tabela.`;
+    return `A planilha foi encontrada, mas não tem a tabela "${cfg.tabela}". Tabelas existentes: ${nomes.join(", ") || "nenhuma"}.`;
   }
-  return "A planilha foi encontrada, mas o Excel não respondeu. Confira se o arquivo é .xlsx.";
+  return "A planilha foi encontrada, mas o Excel não respondeu.";
 }
 
-// Data -> número de série do Excel (assim a coluna vira data de verdade)
-function dataParaSerial(iso) {
-  const [a, m, d] = iso.split("-").map(Number);
-  return (Date.UTC(a, m - 1, d) - Date.UTC(1899, 11, 30)) / 86400000;
+// Lê categorias e cartões direto da planilha
+async function carregarListas() {
+  try {
+    const [cat, ctas] = await Promise.all([
+      graph(urlTabela("tblCategorias") + "/range?$select=values"),
+      graph(urlTabela("tblContas") + "/range?$select=values")
+    ]);
+    const idx = (cab, nome) => cab.findIndex(c => String(c).trim().toLowerCase() === nome);
+    const cc = cat.values[0];
+    const iC = idx(cc, "categoria"), iG = idx(cc, "grupo"), iT = idx(cc, "tipo");
+    const categorias = cat.values.slice(1).filter(r => r[iC]).map(r => [String(r[iC]), String(r[iG] || ""), String(r[iT] || "")]);
+    const ck = ctas.values[0];
+    const jC = idx(ck, "conta"), jT = idx(ck, "tipo"), jTit = idx(ck, "titular");
+    const contas = ctas.values.slice(1).filter(r => r[jC]).map(r => [String(r[jC]), String(r[jT] || ""), String(r[jTit] || "")]);
+    if (categorias.length && contas.length) {
+      LISTAS = { categorias, contas };
+      cfg.cache = LISTAS; gravarCfg();
+      montarCategorias(); montarContas();
+      $("fonteListas").textContent = `✓ ${categorias.length} categorias e ${contas.length} cartões/contas lidos da planilha.`;
+    }
+  } catch (e) {
+    $("fonteListas").textContent = "Usando listas salvas (não consegui ler tblCategorias/tblContas: " + e.message + ")";
+  }
 }
-function serialParaTexto(n) {
-  if (typeof n !== "number") return n;
-  const dt = new Date(Date.UTC(1899, 11, 30) + n * 86400000);
-  return dt.toISOString().slice(0, 10).split("-").reverse().join("/");
-}
-function paraNumero(txt) {
-  txt = String(txt).replace(/[R$\s]/g, "");
-  if (txt.includes(",")) txt = txt.replace(/\./g, "").replace(",", ".");
-  return parseFloat(txt);
-}
-const brl = v => Number(v).toLocaleString("pt-BR", { style:"currency", currency:"BRL" });
 
-// ===== Salvar =====
-document.getElementById("form").onsubmit = async ev => {
+// ===== Salvar na tblEntrada =====
+// Colunas: Data | Pessoa | Responsável financeira* | Categoria | Descrição | Conta / Cartão | Valor total (R$) |
+//          Nº parcelas | Tipo* | Forma* | Valor da parcela* | Última parcela* | O que comprei | Descrição geral* | [Lançado por]
+// (* = fórmula da planilha; a página envia vazio e o Excel calcula)
+let colunas = null;
+async function lerColunas() {
+  if (colunas) return colunas;
+  const r = await graph(urlTabela() + "/columns?$select=name");
+  colunas = r.value.map(c => c.name.trim());
+  return colunas;
+}
+
+$("form").onsubmit = async ev => {
   ev.preventDefault();
-  const btn = document.getElementById("btnSalvar");
-  const valor = paraNumero(document.getElementById("valor").value);
-  if (isNaN(valor)) return aviso("Valor inválido.", "erro");
+  const t = tipo();
+  const total = paraNumero($("valor").value);
+  if (isNaN(total) || total <= 0) return aviso("Valor inválido.", "erro");
+  if (!$("categoria").value) return aviso("Escolha a categoria.", "erro");
+  if (t === "Despesa" && !$("conta").value) return aviso("Escolha o cartão ou a conta.", "erro");
 
-  // Ordem das colunas da tabela: Data | Descrição | Categoria | Valor | Pagamento | Observação
-  const linha = [
-    dataParaSerial(document.getElementById("data").value),
-    document.getElementById("descricao").value.trim(),
-    document.getElementById("categoria").value,
-    valor,
-    document.getElementById("pagamento").value,
-    document.getElementById("obs").value.trim()
-  ];
+  const d = {
+    data: dataParaSerial($("data").value), pessoa: $("pessoa").value, cat: $("categoria").value,
+    desc: $("descricao").value.trim(), conta: $("conta").value, oque: $("oque").value.trim(), quem: $("quem").value,
+    n: t === "Despesa" ? (parcelado() ? Number($("qtdParcelas").value) : 1) : (t === "Receita" ? "" : 1)
+  };
 
+  const btn = $("btnSalvar");
   btn.disabled = true; btn.textContent = "Salvando…";
   try {
-    await graph(urlTabela() + "/rows/add", { method:"POST", body: JSON.stringify({ values:[linha] }) });
-    aviso(`✅ ${linha[1]} — ${brl(valor)} salvo!`);
-    ev.target.reset(); hoje();
-    document.getElementById("sms").value = "";
-    carregarUltimos();
+    const cols = await lerColunas();
+    const mapa = {
+      "data": d.data, "pessoa": d.pessoa, "categoria": d.cat, "descrição": d.desc, "descricao": d.desc,
+      "conta / cartão": d.conta, "valor total (r$)": total, "nº parcelas": d.n, "o que comprei": d.oque,
+      "lançado por": d.quem, "lancado por": d.quem
+    };
+    // colunas com fórmula ficam null para o Excel calcular
+    const linha = cols.map(c => { const k = c.toLowerCase(); return k in mapa ? mapa[k] : null; });
+    if (!cols.some(c => c.toLowerCase() === "data") || !cols.some(c => c.toLowerCase() === "categoria"))
+      throw new Error(`a tabela "${cfg.tabela}" não tem as colunas esperadas (Data, Pessoa, Categoria…).`);
+
+    await graph(urlTabela() + "/rows/add", { method: "POST", body: JSON.stringify({ values: [linha] }) });
+
+    const txt = t === "Despesa" && d.n > 1 ? `${d.n}x de ${brl(Math.round(total / d.n * 100) / 100)} (total ${brl(total)})` : brl(total);
+    aviso(`✅ ${t === "Outros" ? "Lançamento" : t}: ${d.desc} — ${txt} salvo no Plano Financeiro!`);
+    cfg.ultimoQuem = d.quem; cfg.ultimaPessoa = d.pessoa; gravarCfg();
+    ["descricao", "valor", "oque", "sms"].forEach(id => $(id).value = "");
+    $("categoria").value = "";
+    document.querySelector('input[name="parcelado"][value="Não"]').checked = true;
+    atualizarParcelas(); hoje(); carregarUltimos();
   } catch (e) {
     aviso("Não foi possível salvar: " + e.message, "erro");
   } finally {
-    btn.disabled = false; btn.textContent = "Salvar na planilha";
+    btn.disabled = false; btn.textContent = "Salvar no Plano Financeiro";
   }
 };
 
@@ -288,48 +436,55 @@ document.getElementById("form").onsubmit = async ev => {
 async function carregarUltimos() {
   const corpo = document.querySelector("#ultimos tbody");
   try {
+    const cols = await lerColunas();
+    const i = n => cols.findIndex(c => c.toLowerCase() === n);
+    const [iD, iP, iC, iDe, iV, iN, iT] = ["data", "pessoa", "categoria", "descrição", "valor total (r$)", "nº parcelas", "tipo"].map(i);
     const dados = await graph(urlTabela() + "/rows");
-    const linhas = dados.value.slice(-8).reverse();
-    corpo.innerHTML = linhas.length ? "" : "<tr><td><small>Nenhum lançamento ainda.</small></td></tr>";
-    for (const r of linhas) {
-      const [d, desc, cat, v] = r.values[0];
+    const ls = dados.value.map(r => r.values[0]).filter(v => v[iD] !== "" && v[iD] != null).slice(-10).reverse();
+    corpo.innerHTML = ls.length ? "" : "<tr><td><small>Nenhum lançamento ainda.</small></td></tr>";
+    for (const v of ls) {
+      const rec = v[iT] === "Receita";
       const tr = document.createElement("tr");
-      tr.innerHTML = `<td>${serialParaTexto(d)}</td><td></td><td></td><td class="v">${brl(v)}</td>`;
-      tr.children[1].textContent = desc; tr.children[2].textContent = cat;
+      tr.innerHTML = `<td>${serialParaTexto(v[iD])}</td><td></td><td></td><td class="v${rec ? " rec" : ""}">${rec ? "+ " : ""}${brl(Number(v[iV]) || 0)}</td>`;
+      tr.children[1].textContent = v[iDe] + (Number(v[iN]) > 1 ? ` (${v[iN]}x)` : "");
+      tr.children[2].textContent = [v[iC], v[iP]].filter(Boolean).join(" · ");
       corpo.appendChild(tr);
     }
   } catch (e) {
     corpo.innerHTML = "";
-    const td = document.createElement("td");
-    td.innerHTML = "<small></small>"; td.firstChild.textContent = "Erro: " + e.message;
+    const td = document.createElement("td"); td.textContent = "Erro: " + e.message;
     corpo.appendChild(document.createElement("tr")).appendChild(td);
   }
 }
-document.getElementById("btnAtualizar").onclick = carregarUltimos;
+$("btnAtualizar").onclick = carregarUltimos;
 
 // ===== Ler SMS do cartão Azul =====
-// "Compra aprovada no AZUL INFINITE - LOJA valor R$ X e DD/MM/AAAA as HHhMM"
-// "Pre Autorização aprovada no seu azul infinite final 0000 LOJA valor R$ X em DD/MM as HHhMM"
-document.getElementById("btnLerSms").onclick = () => {
-  const sms = document.getElementById("sms").value.replace(/\s+/g, " ").trim();
+$("btnLerSms").onclick = () => {
+  const sms = $("sms").value.replace(/\s+/g, " ").trim();
   const re = /aprovada no (?:seu )?azul infinite(?: final \d{4})?\s*-?\s*(.+?)\s+valor\s+R\$\s*([\d.,]+)\s+(?:e|em)\s+(\d{2})\/(\d{2})(?:\/(\d{4}))?/i;
   const m = sms.match(re);
   if (!m) return aviso("Não reconheci o formato do SMS.", "erro");
+  document.querySelector('input[name="tipo"][value="Despesa"]').checked = true;
+  atualizarTipo();
   const ano = m[5] || new Date().getFullYear();
-  document.getElementById("descricao").value = m[1].trim();
-  document.getElementById("valor").value = m[2];
-  document.getElementById("data").value = `${ano}-${m[4]}-${m[3]}`;
-  document.getElementById("pagamento").value = "Cartão Azul Infinite";
-  if (/pr[eé].?autoriza/i.test(sms)) document.getElementById("obs").value = "Pré-autorização";
-  aviso("SMS lido. Confira a categoria e salve.");
+  $("descricao").value = m[1].trim();
+  $("valor").value = m[2];
+  $("data").value = `${ano}-${m[4]}-${m[3]}`;
+  const azul = LISTAS.contas.find(c => /azul/i.test(c[0]));
+  if (azul) $("conta").value = azul[0];
+  if (/pr[eé].?autoriza/i.test(sms)) $("oque").value = "Pré-autorização";
+  atualizarParcelas();
+  aviso("SMS lido. Confira quem usou, escolha a categoria e salve.");
 };
 
 // ===== Início =====
 function hoje() {
   const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
-  document.getElementById("data").value = d.toISOString().slice(0, 10);
+  $("data").value = d.toISOString().slice(0, 10);
 }
 hoje();
+atualizarTipo();
+if (cfg.cache) $("fonteListas").textContent = "Listas da planilha (última leitura).";
 iniciarMsal().catch(e => aviso("Erro no login: " + e.message, "erro"));
 </script>
 </body>
