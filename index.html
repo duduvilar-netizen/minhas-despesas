@@ -545,8 +545,23 @@ async function graphBruto(url, opcoes = {}) {
   const h = { Authorization: "Bearer " + await token(), "Content-Type": "application/json", ...(opcoes.headers || {}) };
   return fetch(url, { ...opcoes, headers: h });
 }
-async function graph(url, opcoes = {}) {
-  const resp = await graphBruto(url, opcoes);
+const ehFalhaRede = e => e instanceof TypeError || /load failed|failed to fetch|network/i.test(e?.message || "");
+async function graph(url, opcoes = {}, tentativa = 1) {
+  let resp;
+  try { resp = await graphBruto(url, opcoes); }
+  catch (e) {
+    const metodo = (opcoes.method || "GET").toUpperCase();
+    if (ehFalhaRede(e) && metodo === "GET" && tentativa < 4) {
+      await new Promise(r => setTimeout(r, 1500 * tentativa));
+      return graph(url, opcoes, tentativa + 1);
+    }
+    if (ehFalhaRede(e)) throw new Error("a conexão com a Microsoft caiu. Verifique a internet e tente de novo.");
+    throw e;
+  }
+  if ([429, 503, 504].includes(resp.status) && tentativa < 4) {
+    await new Promise(r => setTimeout(r, 2000 * tentativa));
+    return graph(url, opcoes, tentativa + 1);
+  }
   if (!resp.ok) {
     if (resp.status === 404) throw new Error(await diagnosticar());
     const e = await resp.json().catch(() => ({}));
@@ -610,6 +625,29 @@ async function lerColunas() {
   return colunas;
 }
 
+// Grava a linha; se a conexão cair, confere na planilha se ela entrou antes de tentar de novo
+async function gravarSemDuplicar(linha, cols) {
+  const k = idxCols(cols);
+  const igual = v => v[k.D] === linha[k.D] && String(v[k.De]) === String(linha[k.De]) &&
+    Math.abs(Number(v[k.V]) - Number(linha[k.V])) < 0.005 && String(v[k.C]) === String(linha[k.C]);
+  for (let tentativa = 1; tentativa <= 3; tentativa++) {
+    try {
+      await graph(urlTabela() + "/rows/add", { method: "POST", body: JSON.stringify({ values: [linha] }) });
+      return;
+    } catch (e) {
+      if (!/conexão com a Microsoft caiu/.test(e.message) && ![502, 503, 504].some(c => e.message.includes(String(c)))) throw e;
+      $("btnSalvar").textContent = "Conexão instável, conferindo…";
+      await new Promise(r => setTimeout(r, 2000 * tentativa));
+      try {
+        const dados = await graph(urlTabela() + "/rows?$select=values");
+        if (dados.value.slice(-10).some(r => igual(r.values[0]))) return; // já tinha gravado
+      } catch {}
+      if (tentativa === 3) throw e;
+      $("btnSalvar").textContent = "Tentando de novo…";
+    }
+  }
+}
+
 $("form").onsubmit = async ev => {
   ev.preventDefault();
   const t = tipo();
@@ -651,12 +689,14 @@ $("form").onsubmit = async ev => {
     if (!cols.some(c => c.toLowerCase() === "data") || !cols.some(c => c.toLowerCase() === "categoria"))
       throw new Error(`a tabela "${cfg.tabela}" não tem as colunas esperadas (Data, Pessoa, Categoria…).`);
 
-    await graph(urlTabela() + "/rows/add", { method: "POST", body: JSON.stringify({ values: [linha] }) });
+    await gravarSemDuplicar(linha, cols);
 
     const txt = t === "Despesa" && d.n > 1 ? `${d.n}x de ${brl(Math.round(total / d.n * 100) / 100)} (total ${brl(total)})` : brl(total);
     aviso(ehTransferencia()
       ? `✅ Transferência ${quem()} → ${outraPessoa()}: ${brl(total)} salva no Plano Financeiro!`
       : `✅ ${t === "Outros" ? "Lançamento" : t}: ${d.desc} — ${txt} salvo no Plano Financeiro!`);
+    if (finalDoSms && t === "Despesa" && forma() === "Cartão" && $("conta").value) cfg.finais[finalDoSms] = $("conta").value;
+    finalDoSms = "";
     cfg.ultimoQuem = d.quem; gravarCfg();
     ["descricao", "valor", "oque", "sms"].forEach(id => $(id).value = "");
     try { sessionStorage.removeItem("smsPendente"); } catch {}
@@ -755,41 +795,71 @@ $("btnConfirmar").onclick = async () => {
 $("btnAtualizar").onclick = carregarUltimos;
 
 // ===== Ler SMS do cartão Azul =====
-// Lê o SMS por partes, aceitando variações do banco:
-// "Compra aprovada no AZUL INFINITE - LOJA valor R$ 50,00 e 27/11/2026 as 14h30"
-// "Pre Autorização aprovada no seu azul infinite final 0000 LOJA valor R$ 50,00 em 27/11 as 14h30"
-// "Compra aprovada no AZUL INFINITE p/ LUANA L F P VILAR - DL *UBERRIDES valor RS 18,96 em 28/11/2026 as 09h04."
+// Lê o SMS por partes, procurando cada informação em qualquer posição.
+// Funciona com vários formatos de banco (Itaú, Azul, Nubank, Bradesco, Santander, Inter, C6…).
 function lerSms(texto) {
-  const sms = texto.replace(/\s+/g, " ").trim();
-  if (!/aprovad/i.test(sms)) return null;
-  const mValor = sms.match(/valor\s*(?:de\s*)?R\s*[$S]?\s*([\d.]+,\d{2}|[\d.,]+)/i);
-  const mData = sms.match(/(?:\be\b|\bem\b|dia)\s*(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?/i) || sms.match(/(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?/);
+  let sms = texto.replace(/\s+/g, " ").trim();
+  if (!sms) return null;
+  const semAcento = x => x.normalize("NFD").replace(/[̀-ͯ]/g, "");
+
+  // valor: "R$ 1.234,56", "RS 18,96", "R$1234.56", "valor de 50,00", "BRL 10,00"
+  const mValor = sms.match(/(?:R\s?[$S]|BRL)\s*(\d{1,3}(?:\.\d{3})*,\d{2}|\d+,\d{2}|\d+(?:\.\d{2})?)/i)
+    || sms.match(/valor\s*(?:de\s*)?(\d{1,3}(?:\.\d{3})*,\d{2}|\d+,\d{2})/i);
   if (!mValor) return null;
-  // trecho entre o cartão e "valor"
-  let meio = (sms.match(/aprovad[ao]s?\s+(?:no|na)\s+(?:seu\s+|sua\s+)?(.+?)\s+valor\b/i) || [])[1] || "";
-  const cartao = (meio.match(/^(azul\s+infinite|[a-z0-9 ]+?)(?=\s+(?:final|p\/|-)|\s*$)/i) || [])[1] || "";
-  meio = meio.replace(/^azul\s+infinite/i, "").replace(/^\s*final\s+\d{4}/i, "");
-  let titular = "";
-  const mTit = meio.match(/^\s*p\/\s*(.+?)\s+-\s+/i);
-  if (mTit) { titular = mTit[1].trim(); meio = meio.slice(mTit[0].length); }
-  const loja = meio.replace(/^\s*-\s*/, "").trim();
+  const mData = sms.match(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/);
+  const final = (sms.match(/final\s*(?:do\s+cart[aã]o\s*)?[:\-]?\s*(\d{4})/i) || sms.match(/\*{2,}\s?(\d{4})/) || [])[1] || "";
+  const titular = ((sms.match(/\bp\/\s*(.+?)\s+-\s+/i) || [])[1] || "").trim();
+  const cartao = ((sms.match(/\b(?:no|na)\s+(?:seu\s+|sua\s+)?(?:cart[aã]o\s+)?([A-Za-zÀ-ú][A-Za-zÀ-ú0-9 ]*?)(?=\s+(?:final\b|p\/|-|valor\b)|[.,]|$)/i) || [])[1] || "").trim() || ((sms.match(/azul\s+infinite/i) || [])[0] || "");
+
+  // ---- loja: tenta padrões conhecidos, do mais específico ao mais genérico ----
+  const candidatos = [];
+  const limpa = x => (x || "").replace(/\s+(aprovad[ao]|autorizad[ao]|realizad[ao])\b.*$/i, "").replace(/^[\s\-–:]+|[\s\-–:.,]+$/g, "").trim();
+  // 1) "p/ NOME - LOJA valor" ou "CARTÃO - LOJA valor"
+  let m = sms.match(/\s-\s+(.+?)\s+valor\b/i); if (m) candidatos.push(m[1]);
+  // 2) "final 1234 LOJA valor"
+  m = sms.match(/final\s*\d{4}\s+(?!-)(.+?)\s+valor\b/i); if (m) candidatos.push(m[1]);
+  // 3) "em LOJA," / "em LOJA para" / "em LOJA no" / "em LOJA." (descarta "em 28/11")
+  for (const x of sms.matchAll(/\b(?:em|no estabelecimento|estabelecimento:?|local:?|loja:?|comerciante:?)\s+(?!\d{1,2}\/)(.+?)(?=,|\s+(?:em|as|às|no|na|para|com|valor|dia)\b|\s+\d{1,2}\/\d{1,2}|\.\s|\.$|$)/gi)) candidatos.push(x[1]);
+  // 4) depois de data/hora no fim: "... 10/12/2026 18:22 LOJA X"
+  m = sms.match(/\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\s+(?:as\s+|às\s+)?\d{1,2}[:h]\d{2}\s+(?!no\b|na\b|em\b)([A-Za-zÀ-ú*].+?)\.?$/i); if (m) candidatos.push(m[1]);
+
+  const ruim = x => {
+    const t = semAcento(limpa(x)).toLowerCase();
+    return !t || t.length < 2 || !/[a-z]/.test(t) || /^(seu|sua|cartao|credito|debito|conta|final|r\$|rs)\b/.test(t)
+      || /^\d/.test(t) || /(^|\s)(itau|azul infinite|nubank|bradesco|santander|inter|c6)\s*(final|$)/.test(t);
+  };
+  let loja = limpa(candidatos.find(x => !ruim(x)) || "");
+
+  // 5) último recurso: tira tudo que é conhecido e fica com o pedaço que sobra
+  if (!loja) {
+    let resto = sms.replace(/^[A-Za-zÀ-ú ]{2,20}:\s*/, "")
+      .replace(mValor[0], " ").replace(/\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b/g, " ").replace(/\b\d{1,2}[:h]\d{2}\b/g, " ")
+      .replace(/final\s*\d{4}/gi, " ").replace(/p\/\s*.+?\s+-\s+/i, " ");
+    const palavras = /\b(compra|compras|aprovad[ao]|realizad[ao]|autorizad[ao]|transa[cç][aã]o|pre[- ]?autoriza[cç][aã]o|no|na|nos|seu|sua|cart[aã]o|cr[eé]dito|d[eé]bito|de|em|as|às|valor|para|o|a|com|dia|loja|local|estabelecimento|visa|master(card)?|elo|itau|ita[uú]|azul|infinite|nubank|bradesco|santander|inter|c6|uniclass|personnalit[eé]|platinum|gold|black)\b/gi;
+    resto = resto.replace(palavras, " ");
+    loja = limpa(resto.split(/[,.;]|\s-\s/).map(limpa).filter(x => /[A-Za-zÀ-ú]{2}/.test(x)).sort((x, y) => y.length - x.length)[0] || "");
+  }
+
   let ano = mData && mData[3] ? Number(mData[3]) : new Date().getFullYear();
   if (ano < 100) ano += 2000;
   return {
-    loja, titular, cartao,
-    valor: paraNumero(mValor[1]),
+    loja, titular, cartao, final,
+    valor: paraNumero(mValor[1].includes(",") ? mValor[1] : mValor[1].replace(".", ",")),
     data: mData ? `${ano}-${String(mData[2]).padStart(2, "0")}-${String(mData[1]).padStart(2, "0")}` : null,
-    preAut: /pr[eé].?autoriza/i.test(sms)
+    preAut: /pr[eé].?autoriza/i.test(sms),
+    pix: /\bpix\b|d[eé]bito/i.test(sms) && !/cr[eé]dito/i.test(sms)
   };
 }
 
+// cartão de cada final (aprendido: na 1ª vez você escolhe, o app lembra)
+cfg.finais = Object.assign({ "7978": "AZUL VISA", "8037": "THE ESSENTIAL" }, cfg.finais || {});
+let finalDoSms = "";
+
 $("btnLerSms").onclick = () => {
   const r = lerSms($("sms").value);
-  if (!r || !r.loja || isNaN(r.valor)) return aviso("Não reconheci o formato do SMS.", "erro");
+  if (!r || isNaN(r.valor)) return aviso("Não encontrei o valor nesse SMS. Preencha os campos à mão.", "erro");
   document.querySelector('input[name="tipo"][value="Despesa"]').checked = true;
-  // titular do cartão (p/ LUANA ...) define quem está lançando
   if (r.titular) {
-    // apelidos de como o nome vem no SMS
     const APELIDOS = { Dudu: ["DUDU", "CARLOS", "EDUARDO"], Luana: ["LUANA"] };
     const T = r.titular.toUpperCase();
     const pessoa = cfg.pessoas.find(p => (APELIDOS[p] || [p.toUpperCase()]).some(n => T.split(" ")[0] === n))
@@ -801,12 +871,18 @@ $("btnLerSms").onclick = () => {
   $("descricao").value = r.loja;
   $("valor").value = formatarValor(r.valor);
   if (r.data) $("data").value = r.data;
-  document.querySelector('input[name="forma"][value="Cartão"]').checked = true;
-  const azul = LISTAS.contas.find(c => c[1] === "Cartão" && /azul/i.test(c[0]));
-  if (azul) $("conta").value = azul[0];
+  document.querySelector(`input[name="forma"][value="${r.pix && !r.final ? "PIX" : "Cartão"}"]`).checked = true;
+  finalDoSms = r.final;
+  const cartoes = LISTAS.contas.filter(c => c[1] === "Cartão").map(c => c[0]);
+  let escolhido = r.final && cfg.finais[r.final];
+  if (!escolhido && /azul/i.test(r.cartao)) escolhido = cartoes.find(c => /azul/i.test(c));
+  if (escolhido && cartoes.includes(escolhido)) $("conta").value = escolhido; else $("conta").value = "";
   if (r.preAut) $("oque").value = "Pré-autorização";
   atualizarParcelas(); mostrarContaAuto();
-  aviso(`SMS lido${r.titular ? " (titular: " + r.titular + ")" : ""}. Escolha a categoria e salve.`);
+  const quemTxt = r.titular ? ` (titular: ${r.titular})` : "";
+  if (!r.loja) aviso(`Peguei valor e data, mas não identifiquei a loja. Confira a descrição.`);
+  else if ($("conta").value || forma() !== "Cartão") aviso(`SMS lido${quemTxt}. Escolha a categoria e salve.`);
+  else aviso(`SMS lido${quemTxt}. Escolha qual cartão é o ${r.cartao || "cartão"}${r.final ? " final " + r.final : ""} — vou lembrar nas próximas vezes.`);
 };
 
 // ===================================================================
