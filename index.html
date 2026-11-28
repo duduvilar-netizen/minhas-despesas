@@ -2,9 +2,17 @@
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<title>Lançar no Plano Financeiro</title>
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Despesas">
+<meta name="theme-color" content="#0f6cbd">
+<link rel="apple-touch-icon" href="apple-touch-icon.png?v=4">
+<link rel="icon" type="image/png" href="icon-192.png?v=4">
+<link rel="manifest" href="manifest.json?v=4">
+<title>Despesas</title>
+<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png?v=4">
 <style>
   :root { --cor:#0f6cbd; --fundo:#f4f6f8; --erro:#c62828; --ok:#2e7d32; }
   * { box-sizing:border-box; }
@@ -526,6 +534,7 @@ $("form").onsubmit = async ev => {
     aviso(`✅ ${t === "Outros" ? "Lançamento" : t}: ${d.desc} — ${txt} salvo no Plano Financeiro!`);
     cfg.ultimoQuem = d.quem; gravarCfg();
     ["descricao", "valor", "oque", "sms"].forEach(id => $(id).value = "");
+    try { sessionStorage.removeItem("smsPendente"); } catch {}
     $("categoria").value = "";
     document.querySelector('input[name="parcelado"][value="Não"]').checked = true;
     atualizarParcelas(); hoje(); carregarUltimos();
@@ -648,6 +657,17 @@ function hoje() {
 }
 hoje();
 atualizarTipo();
+
+// ===== SMS recebido pelo Atalho do iPhone (?sms=...) =====
+(function () {
+  const p = new URLSearchParams(location.search);
+  const vindo = p.get("sms");
+  try { if (vindo) sessionStorage.setItem("smsPendente", vindo); } catch {}
+  if (vindo) history.replaceState(null, "", location.pathname);
+  let pendente = vindo;
+  try { pendente = pendente || sessionStorage.getItem("smsPendente"); } catch {}
+  if (pendente) { $("sms").value = pendente; $("btnLerSms").click(); }
+})();
 if (cfg.cache) $("fonteListas").textContent = "Listas da planilha (última leitura).";
 iniciarMsal().catch(e => aviso("Erro no login: " + e.message, "erro"));
 </script>
