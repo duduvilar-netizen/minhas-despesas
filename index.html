@@ -72,12 +72,24 @@
   #modal .resumo { background:var(--fundo); border-radius:8px; padding:12px; font-size:.9rem; line-height:1.4; }
   #modal .botoes { display:flex; gap:10px; } #modal .botoes button { flex:1; }
   button.perigo { background:var(--erro); }
-  /* barra de abas inferior */
-  main { padding-bottom:calc(90px + env(safe-area-inset-bottom)); }
-  #abas { position:fixed; left:0; right:0; bottom:0; background:#fff; border-top:1px solid #dde2e8; display:flex; z-index:10; padding-bottom:env(safe-area-inset-bottom); }
-  #abas button { flex:1; margin:0; background:none; color:#7a8594; border-radius:0; padding:8px 4px 10px; font-size:.72rem; font-weight:600; display:flex; flex-direction:column; align-items:center; gap:2px; }
-  #abas button span { font-size:1.35rem; line-height:1.2; }
-  #abas button.ativa { color:var(--cor); }
+  /* menu suspenso */
+  #btnMenu { width:auto; margin:0; padding:6px 10px 6px 4px; background:none; color:#fff; font-size:1.1rem; font-weight:700; display:flex; align-items:center; gap:8px; border-radius:8px; text-align:left; }
+  #btnMenu:active { background:rgba(255,255,255,.15); }
+  #btnMenu .seta { font-size:.8rem; opacity:.85; transition:transform .15s; }
+  #btnMenu[aria-expanded="true"] .seta { transform:rotate(180deg); }
+  #menu { position:fixed; left:12px; right:12px; top:calc(64px + env(safe-area-inset-top)); max-width:420px; background:#fff; border-radius:14px; box-shadow:0 12px 32px rgba(0,0,0,.22); z-index:30; padding:6px; display:none; }
+  #menu.aberto { display:block; }
+  #menu button { width:100%; margin:0; background:none; color:#222; text-align:left; display:flex; align-items:center; gap:12px; padding:14px 12px; font-size:1rem; font-weight:600; border-radius:10px; }
+  #menu button span { font-size:1.25rem; width:28px; text-align:center; }
+  #menu button.ativa { background:#e8f1fb; color:var(--cor); }
+  #menuFundo { position:fixed; inset:0; z-index:25; display:none; background:rgba(0,0,0,.15); }
+  #menuFundo.aberto { display:block; }
+  /* filtro de categoria nas faturas */
+  .catFiltro { display:block; width:100%; margin:0; padding:10px 8px; background:none; color:#222; border-radius:8px; text-align:left; font-weight:400; }
+  .catFiltro.ativa { background:#e8f1fb; outline:2px solid var(--cor); }
+  .catFiltro.apagada { opacity:.45; }
+  .filtroAtivo { display:flex; align-items:center; justify-content:space-between; gap:8px; background:#e8f1fb; color:var(--cor); border-radius:8px; padding:8px 10px; margin:8px 0 4px; font-size:.85rem; font-weight:600; }
+  .filtroAtivo button { width:auto; margin:0; padding:6px 10px; font-size:.8rem; background:var(--cor); }
   .vista { display:none; } .vista.ativa { display:block; }
   /* chips de mês */
   .chips { display:flex; gap:8px; overflow-x:auto; padding:2px 0 6px; scrollbar-width:none; -webkit-overflow-scrolling:touch; }
@@ -129,7 +141,7 @@
 </head>
 <body>
 <header id="topo">
-  <h1 id="titulo">💳 Lançar Despesa</h1>
+  <button type="button" id="btnMenu" aria-haspopup="true" aria-expanded="false"><span id="titulo">💳 Lançar Despesa</span><span class="seta">▾</span></button>
   <button class="peq" id="btnConta">Entrar</button>
 </header>
 
@@ -239,10 +251,12 @@
   </details>
 </main>
 
-<nav id="abas">
-  <button type="button" data-v="vLancar" class="ativa"><span>➕</span>Lançar</button>
-  <button type="button" data-v="vPrev"><span>📈</span>Previsão</button>
-  <button type="button" data-v="vFat"><span>💳</span>Faturas</button>
+<div id="menuFundo"></div>
+<nav id="menu" aria-label="Menu">
+  <button type="button" data-v="vLancar" class="ativa"><span>➕</span>Lançar despesa / receita</button>
+  <button type="button" data-v="vPrev"><span>📈</span>Previsão (Dudu, Luana, Empresa)</button>
+  <button type="button" data-v="vFat"><span>💳</span>Faturas dos cartões</button>
+  <button type="button" data-v="cfg"><span>⚙️</span>Configurações</button>
 </nav>
 
 <div id="modal" role="dialog" aria-modal="true">
@@ -761,10 +775,22 @@ $("btnLerSms").onclick = () => {
 // ===================================================================
 // ABAS
 // ===================================================================
-document.querySelectorAll("#abas button").forEach(b => b.onclick = () => abrirAba(b.dataset.v));
+function menu(abrir) {
+  $("menu").classList.toggle("aberto", abrir); $("menuFundo").classList.toggle("aberto", abrir);
+  $("btnMenu").setAttribute("aria-expanded", abrir ? "true" : "false");
+}
+$("btnMenu").onclick = () => menu(!$("menu").classList.contains("aberto"));
+$("menuFundo").onclick = () => menu(false);
+document.querySelectorAll("#menu button").forEach(b => b.onclick = () => {
+  menu(false);
+  if (b.dataset.v === "cfg") {
+    abrirAba("vLancar"); const c = $("cfgBox"); c.open = true;
+    setTimeout(() => c.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+  } else abrirAba(b.dataset.v);
+});
 function abrirAba(id) {
   document.querySelectorAll(".vista").forEach(v => v.classList.toggle("ativa", v.id === id));
-  document.querySelectorAll("#abas button").forEach(b => b.classList.toggle("ativa", b.dataset.v === id));
+  document.querySelectorAll("#menu button").forEach(b => b.classList.toggle("ativa", b.dataset.v === id));
   $("cfgBox").style.display = id === "vLancar" ? "" : "none";
   const t = { vLancar: null, vPrev: "📈 Previsão", vFat: "💳 Faturas" }[id];
   if (t) { $("titulo").textContent = t; $("topo").className = ""; } else atualizarTipo();
@@ -1149,46 +1175,69 @@ async function abrirCartao(nome) {
     const lanc = [], cats = [];
     for (let i = iH + 1; i < v.length; i++) {
       const r = v[i];
-      if (String(r[1]).trim() || num(r[4])) lanc.push({ mes: serialParaMes(r[0]), desc: String(r[1]), pes: String(r[2]), cat: String(r[3]), val: num(r[4]) });
-      if (String(r[6]).trim()) cats.push({ cat: String(r[6]), val: num(r[7]), pct: num(r[8]), n: num(r[9]) });
+      if (String(r[1]).trim() || num(r[4])) lanc.push({ mes: serialParaMes(r[0]), desc: String(r[1]), pes: String(r[2]), cat: String(r[3]).trim(), val: num(r[4]) });
+      if (String(r[6]).trim()) cats.push({ cat: String(r[6]).trim(), val: num(r[7]), pct: num(r[8]), n: num(r[9]) });
       if (!String(r[1]).trim() && !String(r[6]).trim() && i > iH + 3) break;
     }
-    const tot = lanc.reduce((a, b) => a + b.val, 0);
-    alvo.innerHTML = "";
-    const c = document.createElement("div"); c.className = "card";
-    c.innerHTML = `<button type="button" class="voltar">‹ Voltar</button><h2></h2>
-      <div style="font-size:1.6rem;font-weight:800;margin:6px 0 2px">${brl0(tot)}</div>
-      <div style="font-size:.85rem;color:#666">${fat.mes === "Todos" ? "Todos os meses" : "Fatura de " + fat.mes} · ${lanc.length} lançamentos</div>`;
-    c.querySelector("h2").textContent = nome;
-    c.querySelector(".voltar").onclick = desenharResumoFatura;
-    alvo.appendChild(c);
-    if (cats.length) {
-      const c2 = document.createElement("div"); c2.className = "card"; c2.innerHTML = "<h2>Por categoria</h2>";
-      const max = Math.max(...cats.map(x => x.val), 1);
-      cats.forEach(x => {
-        const d = document.createElement("div"); d.style.padding = "8px 0";
-        d.innerHTML = `<div class="lin" style="padding:0"><span class="l"></span><span class="v"></span></div><div class="barra"><i style="width:${x.val / max * 100}%"></i></div>`;
-        d.querySelector(".l").textContent = `${x.cat} (${x.n})`; d.querySelector(".v").textContent = brl0(x.val);
-        c2.appendChild(d);
-      });
-      alvo.appendChild(c2);
-    }
-    const c3 = document.createElement("div"); c3.className = "card"; c3.innerHTML = "<h2>Lançamentos</h2>";
-    if (!lanc.length) c3.innerHTML += '<div class="vazio">Nenhum lançamento.</div>';
-    lanc.forEach(x => {
-      const el = document.createElement("div"); el.className = "item";
-      el.innerHTML = '<div class="info"><div class="desc"></div><div class="sub"></div></div><div class="val"></div>';
-      el.querySelector(".desc").textContent = x.desc;
-      el.querySelector(".sub").textContent = [x.mes, x.pes, x.cat].filter(Boolean).join(" · ");
-      el.querySelector(".val").textContent = brl0(x.val);
-      c3.appendChild(el);
-    });
-    alvo.appendChild(c3);
-    window.scrollTo(0, 0);
+    fat.detalhe = { nome, lanc, cats };
+    desenharCartao(null);
   } catch (e) {
     alvo.innerHTML = ""; const x = document.createElement("div"); x.className = "card carregando";
     x.textContent = "Erro: " + e.message; alvo.appendChild(x);
   }
+}
+
+function desenharCartao(filtro) {
+  const { nome, lanc, cats } = fat.detalhe, alvo = $("fatConteudo");
+  fat.filtro = filtro;
+  const lista = filtro ? lanc.filter(x => x.cat === filtro) : lanc;
+  const totGeral = lanc.reduce((a, b) => a + b.val, 0);
+  const totLista = lista.reduce((a, b) => a + b.val, 0);
+  alvo.innerHTML = "";
+
+  const c = document.createElement("div"); c.className = "card";
+  c.innerHTML = `<button type="button" class="voltar">‹ Voltar</button><h2></h2>
+    <div style="font-size:1.6rem;font-weight:800;margin:6px 0 2px">${brl0(totGeral)}</div>
+    <div style="font-size:.85rem;color:#666">${fat.mes === "Todos" ? "Todos os meses" : "Fatura de " + fat.mes} · ${lanc.length} lançamentos</div>`;
+  c.querySelector("h2").textContent = nome;
+  c.querySelector(".voltar").onclick = desenharResumoFatura;
+  alvo.appendChild(c);
+
+  if (cats.length) {
+    const c2 = document.createElement("div"); c2.className = "card";
+    c2.innerHTML = '<h2>Por categoria</h2><small>Toque numa categoria para filtrar os lançamentos.</small>';
+    const max = Math.max(...cats.map(x => x.val), 1);
+    cats.forEach(x => {
+      const d = document.createElement("button"); d.type = "button";
+      d.className = "catFiltro" + (x.cat === filtro ? " ativa" : "") + (filtro && x.cat !== filtro ? " apagada" : "");
+      d.innerHTML = `<div class="lin" style="padding:0"><span class="l"></span><span class="v"></span></div><div class="barra"><i style="width:${x.val / max * 100}%"></i></div>`;
+      d.querySelector(".l").textContent = `${x.cat} (${x.n})`; d.querySelector(".v").textContent = brl0(x.val);
+      d.onclick = () => desenharCartao(x.cat === filtro ? null : x.cat);
+      c2.appendChild(d);
+    });
+    alvo.appendChild(c2);
+  }
+
+  const c3 = document.createElement("div"); c3.className = "card"; c3.id = "listaLanc";
+  c3.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><h2>Lançamentos</h2></div>';
+  if (filtro) {
+    const f = document.createElement("div"); f.className = "filtroAtivo";
+    f.innerHTML = '<span></span><button type="button" aria-label="Limpar filtro">✕ Limpar</button>';
+    f.firstChild.textContent = `${filtro} · ${lista.length} lanç. · ${brl0(totLista)}`;
+    f.lastChild.onclick = () => desenharCartao(null);
+    c3.appendChild(f);
+  }
+  if (!lista.length) c3.innerHTML += '<div class="vazio">Nenhum lançamento.</div>';
+  lista.forEach(x => {
+    const el = document.createElement("div"); el.className = "item";
+    el.innerHTML = '<div class="info"><div class="desc"></div><div class="sub"></div></div><div class="val"></div>';
+    el.querySelector(".desc").textContent = x.desc;
+    el.querySelector(".sub").textContent = [x.mes, x.pes, filtro ? "" : x.cat].filter(Boolean).join(" · ");
+    el.querySelector(".val").textContent = brl0(x.val);
+    c3.appendChild(el);
+  });
+  alvo.appendChild(c3);
+  if (filtro) c3.scrollIntoView({ behavior: "smooth", block: "start" }); else window.scrollTo(0, 0);
 }
 
 // depois de salvar ou excluir, as previsões precisam ser recalculadas
