@@ -908,8 +908,10 @@ function desenharPrevisao() {
 
   // resumo
   const c1 = document.createElement("div"); c1.className = "card";
+  const repLinha = linhas.find(l => /repasses entre contas/i.test(l.rot));
+  const repasse = repLinha ? repLinha.vals[im] : 0;
   const kpis = [
-    ["Saldo inicial", val("Saldo inicial")], ["Receitas", val("RECEITAS")],
+    ["Saldo inicial", val("Saldo inicial")], ["Receitas", val("RECEITAS") + repasse],
     ["Despesas fixas", -val("DESPESAS FIXAS")], ["Despesas variáveis", -val("DESPESAS VARIÁVEIS")],
     ["Investimento", -val("INVESTIMENTO")], ["Saldo do mês", val("SALDO DO MÊS")]
   ];
@@ -922,6 +924,11 @@ function desenharPrevisao() {
   kpis.forEach(([r, n]) => {
     const k = document.createElement("div"); k.className = "kpi";
     k.innerHTML = `<div class="r">${r}</div><div class="n ${n < 0 ? "neg" : n > 0 && r !== "Saldo inicial" ? "pos" : ""}">${brl0(n)}</div>`;
+    if (r === "Receitas" && Math.abs(repasse) >= 0.005) {
+      const nota = document.createElement("div"); nota.style.cssText = "font-size:.72rem;color:#666;margin-top:2px";
+      nota.textContent = (repasse > 0 ? "inclui +" : "já descontado −") + brl0(Math.abs(repasse)).replace("R$ ", "R$ ") + " de repasse";
+      k.appendChild(nota);
+    }
     g.appendChild(k);
   });
   alvo.appendChild(c1);
