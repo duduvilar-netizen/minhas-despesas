@@ -34,9 +34,39 @@
   #msg.ok { display:block; background:#e8f5e9; color:var(--ok); }
   #msg.erro { display:block; background:#ffebee; color:var(--erro); }
   #fonteListas { font-size:.8rem; color:#666; margin-top:10px; }
-  table { width:100%; border-collapse:collapse; font-size:.82rem; }
-  td { padding:6px 4px; border-bottom:1px solid #eee; vertical-align:top; }
-  td.v { text-align:right; white-space:nowrap; } td.rec { color:var(--ok); }
+  html { -webkit-text-size-adjust:100%; }
+  header { padding-top:calc(14px + env(safe-area-inset-top)); }
+  main { padding-bottom:calc(24px + env(safe-area-inset-bottom)); }
+  input, select { min-height:46px; }
+  #valor { font-size:1.25rem; font-weight:700; text-align:right; }
+  .valorBox { position:relative; } .valorBox span { position:absolute; left:12px; top:50%; transform:translateY(-50%); color:#888; font-weight:600; }
+  #valor { padding-left:40px; }
+  /* lista de lançamentos */
+  .item { display:flex; align-items:center; gap:10px; padding:10px 0; border-bottom:1px solid #eee; }
+  .item:last-child { border-bottom:0; }
+  .item .info { flex:1; min-width:0; }
+  .item .desc { font-weight:600; font-size:.95rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .item .sub { font-size:.78rem; color:#666; margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .item .val { font-weight:700; white-space:nowrap; font-size:.95rem; }
+  .item .val.rec { color:var(--ok); }
+  .item .del { width:40px; height:40px; margin:0; padding:0; border-radius:50%; background:#fdecea; color:var(--erro); font-size:1.1rem; flex:none; }
+  .vazio { color:#666; font-size:.9rem; padding:8px 0; }
+  /* janela de confirmação */
+  #modal { position:fixed; inset:0; background:rgba(0,0,0,.45); display:none; align-items:flex-end; justify-content:center; z-index:20; }
+  #modal.aberto { display:flex; }
+  #modal .caixa { background:#fff; width:100%; max-width:560px; border-radius:16px 16px 0 0; padding:20px 16px calc(16px + env(safe-area-inset-bottom)); }
+  #modal h3 { margin:0 0 8px; font-size:1.05rem; }
+  #modal .resumo { background:var(--fundo); border-radius:8px; padding:12px; font-size:.9rem; line-height:1.4; }
+  #modal .botoes { display:flex; gap:10px; } #modal .botoes button { flex:1; }
+  button.perigo { background:var(--erro); }
+  @media (min-width:600px) { #modal { align-items:center; } #modal .caixa { border-radius:16px; } }
+  @media (max-width:430px) {
+    main { padding:12px; }
+    .card { padding:14px; border-radius:10px; }
+    .linha { flex-direction:column; gap:0; }
+    .seg label { font-size:.82rem; padding:10px 4px; }
+    header h1 { font-size:1.02rem; }
+  }
   details summary { cursor:pointer; font-weight:600; }
   small { color:#666; }
 </style>
@@ -71,7 +101,7 @@
 
     <div class="linha">
       <div><label for="data" id="lblData">Data da compra</label><input type="date" id="data" required></div>
-      <div><label for="valor">Valor total (R$)</label><input type="text" id="valor" inputmode="decimal" placeholder="0,00" required></div>
+      <div><label for="valor">Valor total</label><div class="valorBox"><span>R$</span><input type="text" id="valor" inputmode="numeric" placeholder="0,00" autocomplete="off" required></div></div>
     </div>
 
     <label for="conta" id="lblConta">Cartão / Conta</label>
@@ -108,7 +138,7 @@
       <h2>Últimos lançamentos</h2>
       <button class="sec" style="width:auto;margin:0;padding:6px 12px" id="btnAtualizar" type="button">Atualizar</button>
     </div>
-    <table id="ultimos"><tbody><tr><td><small>Entre na conta para ver.</small></td></tr></tbody></table>
+    <div id="ultimos"><div class="vazio">Entre na conta para ver.</div></div>
   </div>
 
   <details class="card">
@@ -125,6 +155,18 @@
     <button class="sec" id="btnCfg" type="button">Salvar configurações</button>
   </details>
 </main>
+
+<div id="modal" role="dialog" aria-modal="true">
+  <div class="caixa">
+    <h3>Excluir este lançamento?</h3>
+    <div class="resumo" id="modalResumo"></div>
+    <p style="font-size:.85rem;color:#666;margin:10px 0 0">A linha será apagada da aba Lançar. Se for parcelado, todas as parcelas somem junto.</p>
+    <div class="botoes">
+      <button type="button" class="sec" id="btnCancelar">Cancelar</button>
+      <button type="button" class="perigo" id="btnConfirmar">Excluir</button>
+    </div>
+  </div>
+</div>
 
 <script>
 // ===== Listas de reserva (usadas só se não conseguir ler a planilha) =====
@@ -247,7 +289,15 @@ function atualizarParcelas() {
 document.querySelectorAll('input[name="tipo"]').forEach(r => r.onchange = atualizarTipo);
 document.querySelectorAll('input[name="parcelado"]').forEach(r => r.onchange = atualizarParcelas);
 $("qtdParcelas").onchange = atualizarParcelas;
-$("valor").oninput = atualizarParcelas;
+// Máscara: digita só números e o valor se forma da direita (1.234,56)
+function formatarValor(num) {
+  return num.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+$("valor").addEventListener("input", e => {
+  const digitos = e.target.value.replace(/\D/g, "").replace(/^0+/, "").slice(0, 11);
+  e.target.value = digitos ? formatarValor(Number(digitos) / 100) : "";
+  atualizarParcelas();
+});
 
 // ===== Mensagens e utilidades =====
 function aviso(texto, tp = "ok") {
@@ -432,30 +482,88 @@ $("form").onsubmit = async ev => {
   }
 };
 
-// ===== Últimos lançamentos =====
+// ===== Últimos lançamentos (com exclusão) =====
+let ultimos = [];
+function idxCols(cols) {
+  const i = n => cols.findIndex(c => c.toLowerCase() === n);
+  return { D: i("data"), P: i("pessoa"), C: i("categoria"), De: i("descrição"), Co: i("conta / cartão"),
+           V: i("valor total (r$)"), N: i("nº parcelas"), T: i("tipo") };
+}
 async function carregarUltimos() {
-  const corpo = document.querySelector("#ultimos tbody");
+  const box = $("ultimos");
   try {
-    const cols = await lerColunas();
-    const i = n => cols.findIndex(c => c.toLowerCase() === n);
-    const [iD, iP, iC, iDe, iV, iN, iT] = ["data", "pessoa", "categoria", "descrição", "valor total (r$)", "nº parcelas", "tipo"].map(i);
-    const dados = await graph(urlTabela() + "/rows");
-    const ls = dados.value.map(r => r.values[0]).filter(v => v[iD] !== "" && v[iD] != null).slice(-10).reverse();
-    corpo.innerHTML = ls.length ? "" : "<tr><td><small>Nenhum lançamento ainda.</small></td></tr>";
-    for (const v of ls) {
-      const rec = v[iT] === "Receita";
-      const tr = document.createElement("tr");
-      tr.innerHTML = `<td>${serialParaTexto(v[iD])}</td><td></td><td></td><td class="v${rec ? " rec" : ""}">${rec ? "+ " : ""}${brl(Number(v[iV]) || 0)}</td>`;
-      tr.children[1].textContent = v[iDe] + (Number(v[iN]) > 1 ? ` (${v[iN]}x)` : "");
-      tr.children[2].textContent = [v[iC], v[iP]].filter(Boolean).join(" · ");
-      corpo.appendChild(tr);
-    }
+    const cols = await lerColunas(), k = idxCols(cols);
+    const dados = await graph(urlTabela() + "/rows?$select=index,values");
+    ultimos = dados.value
+      .map(r => ({ index: r.index, v: r.values[0] }))
+      .filter(r => r.v[k.D] !== "" && r.v[k.D] != null)
+      .slice(-15).reverse();
+    box.innerHTML = "";
+    if (!ultimos.length) { box.innerHTML = '<div class="vazio">Nenhum lançamento ainda.</div>'; return; }
+    ultimos.forEach((r, pos) => {
+      const v = r.v, rec = v[k.T] === "Receita", n = Number(v[k.N]) || 1;
+      const el = document.createElement("div"); el.className = "item";
+      el.innerHTML = `<div class="info"><div class="desc"></div><div class="sub"></div></div>
+        <div class="val${rec ? " rec" : ""}"></div>
+        <button type="button" class="del" aria-label="Excluir">🗑</button>`;
+      el.querySelector(".desc").textContent = (v[k.De] || "(sem descrição)") + (n > 1 ? ` · ${n}x` : "");
+      el.querySelector(".sub").textContent = [serialParaTexto(v[k.D]), v[k.P], v[k.C], v[k.Co]].filter(Boolean).join(" · ");
+      el.querySelector(".val").textContent = (rec ? "+ " : "") + brl(Number(v[k.V]) || 0);
+      el.querySelector(".del").onclick = () => pedirExclusao(pos);
+      box.appendChild(el);
+    });
   } catch (e) {
-    corpo.innerHTML = "";
-    const td = document.createElement("td"); td.textContent = "Erro: " + e.message;
-    corpo.appendChild(document.createElement("tr")).appendChild(td);
+    box.innerHTML = ""; const d = document.createElement("div"); d.className = "vazio";
+    d.textContent = "Erro: " + e.message; box.appendChild(d);
   }
 }
+
+let paraExcluir = null;
+async function pedirExclusao(pos) {
+  const r = ultimos[pos]; if (!r) return;
+  const k = idxCols(await lerColunas()), v = r.v, n = Number(v[k.N]) || 1;
+  paraExcluir = r;
+  $("modalResumo").innerHTML = "";
+  [
+    ["Data", serialParaTexto(v[k.D])], ["Descrição", v[k.De]], ["Categoria", v[k.C]],
+    ["Pessoa", v[k.P]], ["Cartão / Conta", v[k.Co]],
+    ["Valor", brl(Number(v[k.V]) || 0) + (n > 1 ? ` em ${n}x` : "")]
+  ].filter(([, x]) => x).forEach(([rot, x]) => {
+    const l = document.createElement("div"); l.innerHTML = "<strong></strong> "; 
+    l.firstChild.textContent = rot + ":"; l.append(String(x)); $("modalResumo").appendChild(l);
+  });
+  $("modal").classList.add("aberto");
+}
+function fecharModal() { $("modal").classList.remove("aberto"); paraExcluir = null; }
+$("btnCancelar").onclick = fecharModal;
+$("modal").onclick = e => { if (e.target.id === "modal") fecharModal(); };
+
+$("btnConfirmar").onclick = async () => {
+  const r = paraExcluir; if (!r) return;
+  const btn = $("btnConfirmar"); btn.disabled = true; btn.textContent = "Excluindo…";
+  try {
+    // confere se a linha ainda é a mesma antes de apagar (evita apagar a linha errada)
+    const url = urlTabela() + `/rows/itemAt(index=${r.index})`;
+    const atual = await graph(url);
+    if (JSON.stringify(atual.values[0]) !== JSON.stringify(r.v))
+      throw new Error("a planilha mudou desde a última leitura. Toque em Atualizar e tente de novo.");
+    let resp = await graphBruto(url, { method: "DELETE" });
+    if (!resp.ok) // plano B: apagar o intervalo da linha
+      resp = await graphBruto(url + "/range/delete", { method: "POST", body: JSON.stringify({ shift: "Up" }) });
+    if (!resp.ok) {
+      const e = await resp.json().catch(() => ({}));
+      throw new Error(e?.error?.message || ("Erro " + resp.status));
+    }
+    fecharModal();
+    aviso("🗑 Lançamento excluído.");
+    carregarUltimos();
+  } catch (e) {
+    fecharModal();
+    aviso("Não foi possível excluir: " + e.message, "erro");
+  } finally {
+    btn.disabled = false; btn.textContent = "Excluir";
+  }
+};
 $("btnAtualizar").onclick = carregarUltimos;
 
 // ===== Ler SMS do cartão Azul =====
@@ -468,7 +576,7 @@ $("btnLerSms").onclick = () => {
   atualizarTipo();
   const ano = m[5] || new Date().getFullYear();
   $("descricao").value = m[1].trim();
-  $("valor").value = m[2];
+  $("valor").value = formatarValor(paraNumero(m[2]));
   $("data").value = `${ano}-${m[4]}-${m[3]}`;
   const azul = LISTAS.contas.find(c => /azul/i.test(c[0]));
   if (azul) $("conta").value = azul[0];
