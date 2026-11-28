@@ -1,2 +1,0 @@
-# minhas-despesas
-Minhas Despesas
