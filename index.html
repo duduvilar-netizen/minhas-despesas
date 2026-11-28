@@ -818,6 +818,7 @@ const num = v => typeof v === "number" ? v : (Number(String(v).replace(/[^\d,.-]
 const brl0 = v => (v < 0 ? "−" : "") + "R$ " + Math.abs(v).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 let sessao = null;
+const esperar = ms => new Promise(r => setTimeout(r, ms));
 async function abrirSessao() {
   if (sessao) return sessao;
   try {
@@ -826,10 +827,18 @@ async function abrirSessao() {
   } catch { sessao = ""; } // se não der, lê sem trocar seleções
   return sessao;
 }
-async function gs(url, opcoes = {}) {
+async function gs(url, opcoes = {}, tentativa = 1) {
   const sid = await abrirSessao();
   const headers = sid ? { "workbook-session-id": sid } : {};
-  const resp = await graphBruto(url, { ...opcoes, headers });
+  let resp;
+  try { resp = await graphBruto(url, { ...opcoes, headers }); }
+  catch (e) { if (tentativa < 4) { await esperar(2000 * tentativa); return gs(url, opcoes, tentativa + 1); } throw new Error("sem conexão com a Microsoft (" + e.message + ")"); }
+  // planilha grande: o Excel pode demorar para recalcular -> tenta de novo
+  if ([429, 500, 502, 503, 504].includes(resp.status) && tentativa < 4) {
+    const ra = Number(resp.headers.get("Retry-After")) || 0;
+    await esperar(Math.max(ra * 1000, 2500 * tentativa));
+    return gs(url, opcoes, tentativa + 1);
+  }
   if (resp.status === 404 && sid) { sessao = null; } // sessão expirou
   if (!resp.ok) {
     const e = await resp.json().catch(() => ({}));
@@ -850,7 +859,8 @@ async function lerIntervalo(aba, end) {
 }
 async function escrever(aba, end, valor) {
   if (!sessao) return false;
-  await gs(`${urlAba(aba)}/range(address='${end}')`, { method: "PATCH", body: JSON.stringify({ values: [[valor]] }) });
+  const formula = '="' + String(valor).replace(/"/g, '""') + '"';
+  await gs(`${urlAba(aba)}/range(address='${end}')`, { method: "PATCH", body: JSON.stringify({ formulas: [[formula]] }) });
   return true;
 }
 
@@ -1207,7 +1217,7 @@ async function carregarFaturas() {
 
 async function carregarResumoFatura() {
   const alvo = $("fatConteudo");
-  alvo.innerHTML = '<div class="card carregando">Calculando ' + fat.mes + '…</div>';
+  alvo.innerHTML = '<div class="card carregando">Calculando ' + fat.mes + '… (a planilha é grande, pode levar alguns segundos)</div>';
   try {
     await escrever("Cartões e PIX", "B3", fat.mes);
     const v = await lerIntervalo("Cartões e PIX", "A1:F30");
