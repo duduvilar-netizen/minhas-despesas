@@ -88,6 +88,15 @@
   .tabEmp span:not(:first-child) { text-align:right; }
   .tabEmp.cab { font-weight:700; color:#666; font-size:.75rem; cursor:default; }
   .tabEmp.sel { background:#e8f1fb; border-radius:6px; }
+  /* importação */
+  .imp { display:flex; gap:10px; align-items:flex-start; padding:10px 0; border-bottom:1px solid #eee; }
+  .imp:last-child { border-bottom:0; }
+  .imp input[type=checkbox] { width:22px; height:22px; min-height:0; margin:2px 0 0; flex:none; accent-color:var(--cor); }
+  .imp .info { flex:1; min-width:0; } .imp .desc { font-weight:600; } .imp .sub { font-size:.78rem; color:#666; }
+  .imp .val { font-weight:700; white-space:nowrap; }
+  .imp .st { font-size:.75rem; margin-top:3px; padding:2px 6px; border-radius:4px; display:inline-block; }
+  .st.ok { background:#e8f5e9; color:var(--ok); } .st.dup { background:#fff4e0; color:#a15c00; } .st.inv { background:#ffebee; color:var(--erro); }
+  .st.salvo { background:#e8f5e9; color:var(--ok); font-weight:700; }
   /* filtro de categoria nas faturas */
   .catFiltro { display:block; width:100%; margin:0; padding:10px 8px; background:none; color:#222; border-radius:8px; text-align:left; font-weight:400; }
   .catFiltro.ativa { background:#e8f1fb; outline:2px solid var(--cor); }
@@ -231,6 +240,16 @@
     <div id="prevConteudo"><div class="card carregando">Entre na conta para ver a previsão.</div></div>
   </section>
 
+  <section class="vista" id="vImp">
+    <div class="card">
+      <label for="impTexto" style="margin-top:0">Cole aqui a lista de lançamentos</label>
+      <textarea id="impTexto" style="min-height:160px;font-size:14px" placeholder="28/11/2026 | ZhouMercado | 159,58 | SUPERMERCADOS | THE ESSENTIAL | Dudu | 1 |"></textarea>
+      <small>Uma linha por lançamento: data | descrição | valor | categoria | cartão ou conta | pessoa | parcelas | o que comprei. É o formato da lista que o Claude te manda.</small>
+      <button type="button" id="btnImpConferir">Conferir lista</button>
+    </div>
+    <div id="impResultado"></div>
+  </section>
+
   <section class="vista" id="vFat">
     <div class="card">
       <label for="fatMes" style="margin-top:0">Mês da fatura</label>
@@ -260,6 +279,7 @@
   <button type="button" data-v="vLancar" class="ativa"><span>➕</span>Lançar despesa / receita</button>
   <button type="button" data-v="vPrev"><span>📈</span>Previsão (Dudu, Luana, Empresa)</button>
   <button type="button" data-v="vFat"><span>💳</span>Faturas dos cartões</button>
+  <button type="button" data-v="vImp"><span>📥</span>Importar lançamentos</button>
   <button type="button" data-v="cfg"><span>⚙️</span>Configurações</button>
 </nav>
 
@@ -905,7 +925,7 @@ function abrirAba(id) {
   document.querySelectorAll(".vista").forEach(v => v.classList.toggle("ativa", v.id === id));
   document.querySelectorAll("#menu button").forEach(b => b.classList.toggle("ativa", b.dataset.v === id));
   $("cfgBox").style.display = id === "vLancar" ? "" : "none";
-  const t = { vLancar: null, vPrev: "📈 Previsão", vFat: "💳 Faturas" }[id];
+  const t = { vLancar: null, vPrev: "📈 Previsão", vFat: "💳 Faturas", vImp: "📥 Importar" }[id];
   if (t) { $("titulo").textContent = t; $("topo").className = ""; } else atualizarTipo();
   window.scrollTo(0, 0);
   if (!conta) return;
@@ -1301,6 +1321,7 @@ async function carregarBaseFaturas() {
   const listaMeses = meses.map(r => ({ txt: typeof r[0] === "number" ? serialParaMes(r[0]) : String(r[0]).trim(), data: r[1] }))
     .filter(m => m.txt);
   const linhas = base.filter(r => r[2] !== "" || r[3] !== "").map(r => ({
+    comp: typeof r[0] === "number" ? Math.round(r[0]) : null,
     pessoa: String(r[1]).trim(), conta: String(r[2]).trim(), forma: String(r[3]).trim(),
     desc: String(r[4]), cat: String(r[5]).trim(), val: num(r[6]), mesImp: typeof r[11] === "number" ? Math.round(r[11]) : r[11]
   }));
@@ -1432,6 +1453,142 @@ function desenharCartao(filtro) {
   });
   alvo.appendChild(c3);
   if (filtro) c3.scrollIntoView({ behavior: "smooth", block: "start" }); else window.scrollTo(0, 0);
+}
+
+
+// ===================================================================
+// IMPORTAR LANÇAMENTOS (lista gerada pelo Claude a partir de prints)
+// Formato: data | descrição | valor | categoria | cartão ou conta | pessoa | parcelas | o que comprei
+// ===================================================================
+const imp = { itens: [] };
+const normal = x => String(x || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
+
+function lerListaImportacao(texto) {
+  const itens = [];
+  texto.split(/\r?\n/).forEach((bruta, i) => {
+    const l = bruta.trim();
+    if (!l || l.startsWith("#") || /^data\s*\|/i.test(l) || /^[-| ]+$/.test(l)) return;
+    const p = l.split("|").map(x => x.trim());
+    const it = { linha: i + 1, bruta: l, erros: [] };
+    // data
+    const md = (p[0] || "").match(/^(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?$/);
+    if (md) {
+      let ano = md[3] ? Number(md[3]) : new Date().getFullYear(); if (ano < 100) ano += 2000;
+      it.iso = `${ano}-${md[2].padStart(2, "0")}-${md[1].padStart(2, "0")}`;
+      it.serial = dataParaSerial(it.iso);
+      it.dataTxt = `${md[1].padStart(2, "0")}/${md[2].padStart(2, "0")}/${ano}`;
+    } else it.erros.push("data inválida");
+    it.desc = p[1] || ""; if (!it.desc) it.erros.push("sem descrição");
+    it.valor = paraNumero((p[2] || "").replace(/^R\$\s*/i, ""));
+    if (isNaN(it.valor) || it.valor <= 0) it.erros.push("valor inválido");
+    // categoria (aceita sem acento / minúsculas)
+    const cat = LISTAS.categorias.find(c => normal(c[0]) === normal(p[3]));
+    if (cat) { it.cat = cat[0]; it.tipo = cat[2]; } else it.erros.push(`categoria "${p[3] || ""}" não existe`);
+    if (it.tipo === "Transferência") it.erros.push("transferências: use a tela Lançar");
+    // pessoa
+    it.pessoa = cfg.pessoas.find(x => normal(x) === normal(p[5])) || "";
+    if (!it.pessoa) it.erros.push(`pessoa "${p[5] || ""}" não reconhecida`);
+    // cartão / conta (receita sem conta vai para a conta da pessoa)
+    const ct = LISTAS.contas.find(c => normal(c[0]) === normal(p[4]));
+    if (ct) it.conta = ct[0];
+    else if (!p[4] && it.tipo !== "Despesa" && it.pessoa) it.conta = contaDe(it.pessoa, "conta");
+    else it.erros.push(p[4] ? `cartão/conta "${p[4]}" não existe` : "falta o cartão ou a conta");
+    // parcelas
+    const n = parseInt(p[6], 10);
+    it.n = it.tipo === "Receita" ? "" : (n > 0 ? n : 1);
+    it.oque = p[7] || "";
+    itens.push(it);
+  });
+  return itens;
+}
+
+// procura lançamentos parecidos já existentes (mesmo valor + mesma data, ou mesmo mês e loja parecida)
+async function marcarDuplicados(itens) {
+  const cols = await lerColunas(), k = idxCols(cols);
+  const existentes = (await graph(urlTabela() + "/rows?$select=values")).value.map(r => r.values[0]);
+  if (!fat.base) { try { await carregarBaseFaturas(); } catch {} }
+  const base = fat.base ? fat.base.linhas : [];
+  const inicioMes = serial => { const d = new Date(Date.UTC(1899, 11, 30) + serial * 86400000); return Math.round((Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) - Date.UTC(1899, 11, 30)) / 86400000); };
+  const parecida = (a, b) => { const x = normal(a).replace(/[^a-z0-9]/g, ""), y = normal(b).replace(/[^a-z0-9]/g, ""); return x && y && (x.slice(0, 5) === y.slice(0, 5) || x.includes(y.slice(0, 6)) || y.includes(x.slice(0, 6))); };
+  for (const it of itens) {
+    if (it.erros.length) continue;
+    const parcela = it.n > 1 ? Math.round(it.valor / it.n * 100) / 100 : it.valor;
+    const naEntrada = existentes.find(v => Math.round(v[k.D]) === it.serial && Math.abs(Math.abs(Number(v[k.V])) - it.valor) < 0.011);
+    const naBase = base.find(l => l.comp === inicioMes(it.serial) &&
+      (Math.abs(l.val - it.valor) < 0.011 || Math.abs(l.val - parcela) < 0.011) && parecida(l.desc, it.desc));
+    const achou = naEntrada ? `${naEntrada[k.De]} em ${serialParaTexto(naEntrada[k.D])}` : naBase ? `${naBase.desc} (${serialParaMes(naBase.comp)})` : "";
+    if (achou) it.dup = achou;
+  }
+}
+
+$("btnImpConferir").onclick = async () => {
+  const alvo = $("impResultado");
+  if (!conta) return aviso("Entre na conta antes de importar.", "erro");
+  imp.itens = lerListaImportacao($("impTexto").value);
+  if (!imp.itens.length) return aviso("Não encontrei nenhuma linha na lista.", "erro");
+  alvo.innerHTML = '<div class="card carregando">Conferindo com a planilha o que já foi lançado…</div>';
+  try { await marcarDuplicados(imp.itens); }
+  catch (e) { aviso("Não consegui checar duplicados: " + e.message + ". Confira com atenção antes de salvar.", "erro"); }
+  desenharImportacao();
+};
+
+function desenharImportacao() {
+  const alvo = $("impResultado"); alvo.innerHTML = "";
+  const c = document.createElement("div"); c.className = "card";
+  const validos = imp.itens.filter(i => !i.erros.length);
+  c.innerHTML = `<h2>${imp.itens.length} linhas · ${validos.length} válidas</h2>
+    <small>Marcados com ⚠️ parecem já estar na planilha e vêm desmarcados.</small><div class="lista"></div>
+    <button type="button" id="btnImpSalvar"></button>`;
+  const lista = c.querySelector(".lista");
+  imp.itens.forEach((it, i) => {
+    const el = document.createElement("label"); el.className = "imp";
+    if (it.sel === undefined) it.sel = !it.erros.length && !it.dup;
+    el.innerHTML = `<input type="checkbox"><div class="info"><div class="desc"></div><div class="sub"></div><div class="st"></div></div><div class="val"></div>`;
+    const cb = el.querySelector("input");
+    cb.checked = it.sel && !it.salvo; cb.disabled = !!it.erros.length || !!it.salvo;
+    cb.onchange = () => { it.sel = cb.checked; atualizarBotaoImp(); };
+    el.querySelector(".desc").textContent = it.desc || it.bruta;
+    el.querySelector(".sub").textContent = [it.dataTxt, it.cat, it.conta, it.pessoa, it.n > 1 ? it.n + "x" : "", it.oque].filter(Boolean).join(" · ");
+    el.querySelector(".val").textContent = isNaN(it.valor) ? "" : (it.tipo === "Receita" ? "+ " : "") + brl(it.valor);
+    const st = el.querySelector(".st");
+    if (it.salvo) { st.className = "st salvo"; st.textContent = "✅ salvo"; }
+    else if (it.erroSalvar) { st.className = "st inv"; st.textContent = "Erro ao salvar: " + it.erroSalvar; }
+    else if (it.erros.length) { st.className = "st inv"; st.textContent = "✖ " + it.erros.join("; "); }
+    else if (it.dup) { st.className = "st dup"; st.textContent = "⚠️ parece já lançado: " + it.dup; }
+    else { st.className = "st ok"; st.textContent = "novo"; }
+    lista.appendChild(el);
+  });
+  alvo.appendChild(c);
+  $("btnImpSalvar").onclick = salvarImportacao;
+  atualizarBotaoImp();
+}
+function atualizarBotaoImp() {
+  const n = imp.itens.filter(i => i.sel && !i.erros.length && !i.salvo).length;
+  const b = $("btnImpSalvar"); if (!b) return;
+  b.disabled = !n; b.textContent = n ? `Salvar ${n} lançamento${n > 1 ? "s" : ""}` : "Nada selecionado";
+}
+
+async function salvarImportacao() {
+  const fila = imp.itens.filter(i => i.sel && !i.erros.length && !i.salvo);
+  if (!fila.length) return;
+  const b = $("btnImpSalvar"); b.disabled = true;
+  const cols = await lerColunas();
+  let ok = 0;
+  for (const [n, it] of fila.entries()) {
+    b.textContent = `Salvando ${n + 1} de ${fila.length}…`;
+    const mapa = {
+      "data": it.serial, "pessoa": it.pessoa, "categoria": it.cat, "descrição": it.desc, "descricao": it.desc,
+      "conta / cartão": it.conta, "valor total (r$)": it.valor, "nº parcelas": it.n, "o que comprei": it.oque,
+      "lançado por": it.pessoa, "lancado por": it.pessoa
+    };
+    const linha = cols.map(c => { const kk = c.toLowerCase(); return kk in mapa ? mapa[kk] : null; });
+    try { await gravarSemDuplicar(linha, cols); it.salvo = true; it.erroSalvar = ""; ok++; }
+    catch (e) { it.erroSalvar = e.message; }
+  }
+  invalidarVisoes(); carregarUltimos();
+  desenharImportacao();
+  const falhas = fila.length - ok;
+  aviso(falhas ? `${ok} salvos, ${falhas} com erro (veja na lista).` : `✅ ${ok} lançamento${ok > 1 ? "s" : ""} importado${ok > 1 ? "s" : ""} para o Plano Financeiro!`, falhas ? "erro" : "ok");
 }
 
 // depois de salvar ou excluir, as visões precisam ser recalculadas
