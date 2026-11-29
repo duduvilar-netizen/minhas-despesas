@@ -1699,14 +1699,51 @@ async function salvarImportacao() {
 }
 
 // lançamento da fatura (base da aba Cartões e PIX)
-function detalheDaFatura(x) {
+// Busca a linha de origem para mostrar "O que comprei" (aba Lançar) e "Descrição geral".
+let tblLancCache = null;
+const semParcela = x => normal(String(x || "").replace(/\s*\(?\s*\d{1,2}\s*\/\s*\d{1,2}\s*\)?\s*$/, ""));
+const mesDe = serial => { const d = new Date(Date.UTC(1899, 11, 30) + serial * 86400000); return d.getUTCFullYear() * 12 + d.getUTCMonth(); };
+
+async function buscarOrigem(l) {
+  const desc = semParcela(l.desc);
+  if (/lan[cç]ar/i.test(l.origem || "")) {
+    // aba Lançar (tblEntrada)
+    if (!linhasTabela) linhasTabela = (await graph(urlTabela() + "/rows?$select=index,values")).value.map(r => ({ index: r.index, v: r.values[0] }));
+    const cols = await lerColunas(), k = idxCols(cols);
+    const iO = cols.findIndex(c => /o que comprei/i.test(c)), iG = cols.findIndex(c => /descri[cç][aã]o geral/i.test(c));
+    const iParc = cols.findIndex(c => /valor da parcela/i.test(c));
+    const cands = linhasTabela.map(r => r.v).filter(v => semParcela(v[k.De]) === desc && String(v[k.Co]).trim() === l.conta);
+    const pontua = v => (Math.abs(Number(v[k.V]) - l.val) < 0.011 || (iParc >= 0 && Math.abs(Number(v[iParc]) - l.val) < 0.011) ? 2 : 0)
+      + (typeof v[k.D] === "number" && typeof l.comp === "number" && mesDe(v[k.D]) === mesDe(l.comp) ? 1 : 0)
+      + (String(v[k.P]).trim() === l.pessoa ? 1 : 0);
+    const v = cands.sort((a, b) => pontua(b) - pontua(a))[0];
+    if (v) return { oque: iO >= 0 ? v[iO] : "", geral: iG >= 0 ? v[iG] : "", dataCompra: typeof v[k.D] === "number" ? serialParaTexto(v[k.D]) : "" };
+    return null;
+  }
+  // histórico (tblLanc, aba Lançamentos)
+  if (!tblLancCache) {
+    const r = await graph(`${baseWorkbook()}/tables/tblLanc/range?$select=values`);
+    tblLancCache = r.values;
+  }
+  const cab = tblLancCache[0].map(c => normal(c));
+  const ix = nome => cab.findIndex(c => c.startsWith(nome));
+  const iC = ix("competencia"), iDe = ix("descricao"), iCo = ix("conta"), iV = ix("valor"), iG = cab.findIndex(c => c.startsWith("descricao geral"));
+  const v = tblLancCache.slice(1).find(x => normal(x[iDe]) === normal(l.desc) && String(x[iCo]).trim() === l.conta &&
+    Math.abs(Number(x[iV]) - l.val) < 0.011 && (typeof l.comp !== "number" || Math.round(x[iC]) === l.comp));
+  return v ? { oque: "", geral: iG >= 0 ? v[iG] : "" } : null;
+}
+
+async function detalheDaFatura(x) {
   const l = x.bruto || {};
   const parc = (l.desc || "").match(/(\d{1,2})\s*\/\s*(\d{1,2})\s*\)?\s*$/);
   detAtual = null;
-  abrirDetalhe({
+  const montar = extra => abrirDetalhe({
     titulo: l.desc || x.desc, valor: x.val, receita: false,
     tags: [l.cat, l.forma, parc ? `parcela ${parc[1]} de ${parc[2]}` : ""],
     campos: [
+      ["O que comprei", extra === undefined ? "buscando…" : (extra && extra.oque) || "—"],
+      ["Descrição geral", extra && extra.geral],
+      ["Data da compra", extra && extra.dataCompra],
       ["Mês da fatura / débito", serialParaMes(l.mesImp)],
       ["Competência (compra)", typeof l.comp === "number" ? serialParaMes(l.comp) : ""],
       ["Pessoa (quem usou)", l.pessoa], ["Cartão / conta", l.conta], ["Forma", l.forma],
@@ -1715,10 +1752,14 @@ function detalheDaFatura(x) {
     ],
     podeExcluir: false
   });
+  montar(undefined);
+  let extra = null;
+  try { extra = await buscarOrigem(l); } catch { extra = null; }
+  if ($("modalDet").classList.contains("aberto") && $("detConteudo").querySelector("h3")?.textContent === (l.desc || x.desc)) montar(extra || {});
 }
 
 // depois de salvar ou excluir, as visões precisam ser recalculadas
-function invalidarVisoes() { prev.carregado = false; fat.carregado = false; fat.base = null; sessao = null; }
+function invalidarVisoes() { prev.carregado = false; fat.carregado = false; fat.base = null; sessao = null; linhasTabela = null; }
 
 // ===== Início =====
 function hoje() {
