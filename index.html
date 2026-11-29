@@ -65,12 +65,23 @@
   .item .del { width:40px; height:40px; margin:0; padding:0; border-radius:50%; background:#fdecea; color:var(--erro); font-size:1.1rem; flex:none; }
   .vazio { color:#666; font-size:.9rem; padding:8px 0; }
   /* janela de confirmação */
-  #modal { position:fixed; inset:0; background:rgba(0,0,0,.45); display:none; align-items:flex-end; justify-content:center; z-index:20; }
-  #modal.aberto { display:flex; }
-  #modal .caixa { background:#fff; width:100%; max-width:560px; border-radius:16px 16px 0 0; padding:20px 16px calc(16px + env(safe-area-inset-bottom)); }
-  #modal h3 { margin:0 0 8px; font-size:1.05rem; }
+  #modal, #modalDet { position:fixed; inset:0; background:rgba(0,0,0,.45); display:none; align-items:flex-end; justify-content:center; z-index:20; }
+  #modal.aberto, #modalDet.aberto { display:flex; }
+  #modal .caixa, #modalDet .caixa { max-height:88vh; overflow-y:auto; background:#fff; width:100%; max-width:560px; border-radius:16px 16px 0 0; padding:20px 16px calc(16px + env(safe-area-inset-bottom)); }
+  #modal h3, #modalDet h3 { margin:0 0 8px; font-size:1.05rem; }
   #modal .resumo { background:var(--fundo); border-radius:8px; padding:12px; font-size:.9rem; line-height:1.4; }
-  #modal .botoes { display:flex; gap:10px; } #modal .botoes button { flex:1; }
+  #modal .botoes, #modalDet .botoes { display:flex; gap:10px; } #modal .botoes button, #modalDet .botoes button { flex:1; }
+  #modalDet { z-index:21; }
+  .det-valor { font-size:1.7rem; font-weight:800; margin:2px 0 4px; } .det-valor.rec { color:var(--ok); }
+  .det-tags { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:12px; }
+  .det-tags span { background:#e9edf2; border-radius:999px; padding:4px 10px; font-size:.78rem; font-weight:600; color:#333; }
+  .det-linhas { background:var(--fundo); border-radius:10px; padding:4px 12px; }
+  .det-linhas div { display:flex; justify-content:space-between; gap:12px; padding:9px 0; border-bottom:1px solid #e3e7ec; font-size:.9rem; }
+  .det-linhas div:last-child { border-bottom:0; }
+  .det-linhas b { color:#666; font-weight:600; flex:none; } .det-linhas span { text-align:right; word-break:break-word; }
+  .item.clic, .imp.clic { cursor:pointer; } .item.clic:active { background:#f3f6f9; }
+  .periodos { display:flex; gap:6px; margin:10px 0 4px; } .periodos .chip { flex:1; text-align:center; padding:8px 4px; }
+  .resumoPer { font-size:.8rem; color:#666; margin:4px 0 2px; }
   button.perigo { background:var(--erro); }
   /* menu suspenso */
   #btnMenu { width:auto; margin:0; padding:6px 10px 6px 4px; background:none; color:#fff; font-size:1.1rem; font-weight:700; display:flex; align-items:center; gap:8px; border-radius:8px; text-align:left; }
@@ -140,7 +151,7 @@
   .cartao .sub { font-size:.78rem; color:#666; } .cartao .tot { font-weight:700; white-space:nowrap; }
   .barra { height:6px; background:#eef1f5; border-radius:3px; margin-top:4px; overflow:hidden; } .barra i { display:block; height:100%; background:var(--cor); }
   .voltar { width:auto; margin:0 0 10px; padding:8px 12px; background:#e9edf2; color:#333; font-size:.9rem; }
-  @media (min-width:600px) { #modal { align-items:center; } #modal .caixa { border-radius:16px; } }
+  @media (min-width:600px) { #modal, #modalDet { align-items:center; } #modal .caixa, #modalDet .caixa { border-radius:16px; } }
   @media (max-width:430px) {
     main { padding:12px; }
     .card { padding:14px; border-radius:10px; }
@@ -228,6 +239,8 @@
       <h2>Últimos lançamentos</h2>
       <button class="sec" style="width:auto;margin:0;padding:6px 12px" id="btnAtualizar" type="button">Atualizar</button>
     </div>
+    <div class="periodos" id="periodos"></div>
+    <div class="resumoPer" id="resumoPer"></div>
     <div id="ultimos"><div class="vazio">Entre na conta para ver.</div></div>
   </div>
   </section>
@@ -282,6 +295,16 @@
   <button type="button" data-v="vImp"><span>📥</span>Importar lançamentos</button>
   <button type="button" data-v="cfg"><span>⚙️</span>Configurações</button>
 </nav>
+
+<div id="modalDet" role="dialog" aria-modal="true">
+  <div class="caixa">
+    <div id="detConteudo"></div>
+    <div class="botoes" style="margin-top:14px">
+      <button type="button" class="perigo" id="btnDetExcluir" style="display:none">🗑 Excluir</button>
+      <button type="button" class="sec" id="btnDetFechar">Fechar</button>
+    </div>
+  </div>
+</div>
 
 <div id="modal" role="dialog" aria-modal="true">
   <div class="caixa">
@@ -737,33 +760,114 @@ function idxCols(cols) {
   return { D: i("data"), P: i("pessoa"), C: i("categoria"), De: i("descrição"), Co: i("conta / cartão"),
            V: i("valor total (r$)"), N: i("nº parcelas"), T: i("tipo") };
 }
+// período dos últimos lançamentos (7/15/30/60 dias)
+cfg.periodo = [7, 15, 30, 60].includes(cfg.periodo) ? cfg.periodo : 15;
+let linhasTabela = null; // cache das linhas da tblEntrada
+(function () {
+  const box = $("periodos");
+  [7, 15, 30, 60].forEach(d => {
+    const b = document.createElement("button"); b.type = "button";
+    b.className = "chip" + (d === cfg.periodo ? " ativo" : ""); b.textContent = d + " dias";
+    b.onclick = () => {
+      cfg.periodo = d; gravarCfg();
+      box.querySelectorAll(".chip").forEach(x => x.classList.toggle("ativo", x === b));
+      desenharUltimos();
+    };
+    box.appendChild(b);
+  });
+})();
+
+function hojeSerial() {
+  const d = new Date();
+  return Math.round((Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - Date.UTC(1899, 11, 30)) / 86400000);
+}
+
 async function carregarUltimos() {
   const box = $("ultimos");
   try {
-    const cols = await lerColunas(), k = idxCols(cols);
     const dados = await graph(urlTabela() + "/rows?$select=index,values");
-    ultimos = dados.value
-      .map(r => ({ index: r.index, v: r.values[0] }))
-      .filter(r => r.v[k.D] !== "" && r.v[k.D] != null)
-      .slice(-15).reverse();
-    box.innerHTML = "";
-    if (!ultimos.length) { box.innerHTML = '<div class="vazio">Nenhum lançamento ainda.</div>'; return; }
-    ultimos.forEach((r, pos) => {
-      const v = r.v, rec = v[k.T] === "Receita", n = Number(v[k.N]) || 1;
-      const el = document.createElement("div"); el.className = "item";
-      el.innerHTML = `<div class="info"><div class="desc"></div><div class="sub"></div></div>
-        <div class="val${rec ? " rec" : ""}"></div>
-        <button type="button" class="del" aria-label="Excluir">🗑</button>`;
-      el.querySelector(".desc").textContent = (v[k.De] || "(sem descrição)") + (n > 1 ? ` · ${n}x` : "");
-      el.querySelector(".sub").textContent = [serialParaTexto(v[k.D]), v[k.P], v[k.C], v[k.Co]].filter(Boolean).join(" · ");
-      el.querySelector(".val").textContent = (rec ? "+ " : "") + brl(Number(v[k.V]) || 0);
-      el.querySelector(".del").onclick = () => pedirExclusao(pos);
-      box.appendChild(el);
-    });
+    linhasTabela = dados.value.map(r => ({ index: r.index, v: r.values[0] }));
+    await desenharUltimos();
   } catch (e) {
     box.innerHTML = ""; const d = document.createElement("div"); d.className = "vazio";
     d.textContent = "Erro: " + e.message; box.appendChild(d);
   }
+}
+
+async function desenharUltimos() {
+  const box = $("ultimos");
+  if (!linhasTabela) return;
+  const cols = await lerColunas(), k = idxCols(cols);
+  const limite = hojeSerial() - cfg.periodo;
+  ultimos = linhasTabela
+    .filter(r => typeof r.v[k.D] === "number" && r.v[k.D] >= limite)
+    .sort((a, b) => (b.v[k.D] - a.v[k.D]) || (b.index - a.index));
+  box.innerHTML = "";
+  const desp = ultimos.filter(r => r.v[k.T] !== "Receita").reduce((a, r) => a + (Number(r.v[k.V]) || 0), 0);
+  const rec = ultimos.filter(r => r.v[k.T] === "Receita").reduce((a, r) => a + (Number(r.v[k.V]) || 0), 0);
+  $("resumoPer").textContent = ultimos.length
+    ? `${ultimos.length} lançamento${ultimos.length > 1 ? "s" : ""} · saídas ${brl(desp)}${rec ? " · entradas " + brl(rec) : ""}`
+    : "";
+  if (!ultimos.length) { box.innerHTML = `<div class="vazio">Nenhum lançamento nos últimos ${cfg.periodo} dias.</div>`; return; }
+  ultimos.forEach((r, pos) => {
+    const v = r.v, recei = v[k.T] === "Receita", n = Number(v[k.N]) || 1;
+    const el = document.createElement("div"); el.className = "item clic";
+    el.innerHTML = `<div class="info"><div class="desc"></div><div class="sub"></div></div>
+      <div class="val${recei ? " rec" : ""}"></div>
+      <button type="button" class="del" aria-label="Excluir">🗑</button>`;
+    el.querySelector(".desc").textContent = (v[k.De] || "(sem descrição)") + (n > 1 ? ` · ${n}x` : "");
+    el.querySelector(".sub").textContent = [serialParaTexto(v[k.D]), v[k.P], v[k.C], v[k.Co]].filter(Boolean).join(" · ");
+    el.querySelector(".val").textContent = (recei ? "+ " : "") + brl(Number(v[k.V]) || 0);
+    el.querySelector(".del").onclick = ev => { ev.stopPropagation(); pedirExclusao(pos); };
+    el.onclick = () => detalheDaPlanilha(pos);
+    box.appendChild(el);
+  });
+}
+
+// ===== Ficha de detalhes de um lançamento =====
+function fmtCelula(nome, v) {
+  if (v === "" || v === null || v === undefined) return "";
+  const n = nome.toLowerCase();
+  if (typeof v === "number" && /data|última parcela|ultima parcela|competência|competencia/.test(n)) return serialParaTexto(v);
+  if (typeof v === "number" && /mês|mes de impacto/.test(n)) return serialParaMes(v);
+  if (typeof v === "number" && /valor/.test(n)) return brl(v);
+  return String(v);
+}
+function abrirDetalhe({ titulo, valor, receita, tags, campos, podeExcluir }) {
+  const c = $("detConteudo"); c.innerHTML = "";
+  const h = document.createElement("h3"); h.textContent = titulo; c.appendChild(h);
+  const val = document.createElement("div"); val.className = "det-valor" + (receita ? " rec" : "");
+  val.textContent = (receita ? "+ " : "") + brl(valor || 0); c.appendChild(val);
+  const tg = document.createElement("div"); tg.className = "det-tags";
+  tags.filter(Boolean).forEach(t => { const s = document.createElement("span"); s.textContent = t; tg.appendChild(s); });
+  c.appendChild(tg);
+  const ls = document.createElement("div"); ls.className = "det-linhas";
+  campos.filter(([, x]) => x !== "" && x !== null && x !== undefined).forEach(([r, x]) => {
+    const d = document.createElement("div"); d.innerHTML = "<b></b><span></span>";
+    d.firstChild.textContent = r; d.lastChild.textContent = x; ls.appendChild(d);
+  });
+  c.appendChild(ls);
+  $("btnDetExcluir").style.display = podeExcluir ? "" : "none";
+  $("modalDet").classList.add("aberto");
+}
+function fecharDetalhe() { $("modalDet").classList.remove("aberto"); detAtual = null; }
+let detAtual = null;
+$("btnDetFechar").onclick = fecharDetalhe;
+$("modalDet").onclick = e => { if (e.target.id === "modalDet") fecharDetalhe(); };
+$("btnDetExcluir").onclick = () => { const pos = detAtual; fecharDetalhe(); if (pos !== null) pedirExclusao(pos); };
+
+// lançamento da aba Lançar (todas as colunas da tblEntrada)
+async function detalheDaPlanilha(pos) {
+  const r = ultimos[pos]; if (!r) return;
+  const cols = await lerColunas(), k = idxCols(cols), v = r.v;
+  const n = Number(v[k.N]) || 1, recei = v[k.T] === "Receita";
+  detAtual = pos;
+  abrirDetalhe({
+    titulo: v[k.De] || "(sem descrição)", valor: Number(v[k.V]) || 0, receita: recei,
+    tags: [v[k.T], v[k.C], n > 1 ? `${n}x` : ""],
+    campos: cols.map((c, i) => [c, fmtCelula(c, v[i])]).filter(([c]) => !/^descrição$|^descricao$/i.test(c)),
+    podeExcluir: true
+  });
 }
 
 let paraExcluir = null;
@@ -1323,7 +1427,8 @@ async function carregarBaseFaturas() {
   const linhas = base.filter(r => r[2] !== "" || r[3] !== "").map(r => ({
     comp: typeof r[0] === "number" ? Math.round(r[0]) : null,
     pessoa: String(r[1]).trim(), conta: String(r[2]).trim(), forma: String(r[3]).trim(),
-    desc: String(r[4]), cat: String(r[5]).trim(), val: num(r[6]), mesImp: typeof r[11] === "number" ? Math.round(r[11]) : r[11]
+    desc: String(r[4]), cat: String(r[5]).trim(), val: num(r[6]), mesImp: typeof r[11] === "number" ? Math.round(r[11]) : r[11],
+    tipo: String(r[7]).trim(), origem: String(r[8]).trim(), grupo: String(r[9]).trim(), natureza: String(r[10]).trim()
   }));
   fat.base = { itens, listaMeses, linhas };
 }
@@ -1394,7 +1499,7 @@ function abrirCartao(nome) {
   fat.cartao = nome;
   const it = fat.base.itens.find(i => i.nome === nome) || { nome, campo: "conta" };
   const doCartao = linhasDoMes().filter(l => pertence(l, it)).sort((a, b) => (b.mesImp || 0) - (a.mesImp || 0));
-  const lanc = doCartao.map(l => ({ mes: serialParaMes(l.mesImp), desc: l.desc, pes: l.pessoa, cat: l.cat, val: l.val }));
+  const lanc = doCartao.map(l => ({ mes: serialParaMes(l.mesImp), desc: l.desc, pes: l.pessoa, cat: l.cat, val: l.val, bruto: l }));
   const porCat = {};
   lanc.forEach(l => { const c = l.cat || "(sem categoria)"; porCat[c] ||= { cat: c, val: 0, n: 0 }; porCat[c].val += l.val; porCat[c].n++; });
   const cats = Object.values(porCat).sort((a, b) => b.val - a.val);
@@ -1449,6 +1554,8 @@ function desenharCartao(filtro) {
     el.querySelector(".desc").textContent = x.desc;
     el.querySelector(".sub").textContent = [x.mes, x.pes, filtro ? "" : x.cat].filter(Boolean).join(" · ");
     el.querySelector(".val").textContent = brl0(x.val);
+    el.classList.add("clic");
+    el.onclick = () => detalheDaFatura(x);
     c3.appendChild(el);
   });
   alvo.appendChild(c3);
@@ -1589,6 +1696,25 @@ async function salvarImportacao() {
   desenharImportacao();
   const falhas = fila.length - ok;
   aviso(falhas ? `${ok} salvos, ${falhas} com erro (veja na lista).` : `✅ ${ok} lançamento${ok > 1 ? "s" : ""} importado${ok > 1 ? "s" : ""} para o Plano Financeiro!`, falhas ? "erro" : "ok");
+}
+
+// lançamento da fatura (base da aba Cartões e PIX)
+function detalheDaFatura(x) {
+  const l = x.bruto || {};
+  const parc = (l.desc || "").match(/(\d{1,2})\s*\/\s*(\d{1,2})\s*\)?\s*$/);
+  detAtual = null;
+  abrirDetalhe({
+    titulo: l.desc || x.desc, valor: x.val, receita: false,
+    tags: [l.cat, l.forma, parc ? `parcela ${parc[1]} de ${parc[2]}` : ""],
+    campos: [
+      ["Mês da fatura / débito", serialParaMes(l.mesImp)],
+      ["Competência (compra)", typeof l.comp === "number" ? serialParaMes(l.comp) : ""],
+      ["Pessoa (quem usou)", l.pessoa], ["Cartão / conta", l.conta], ["Forma", l.forma],
+      ["Categoria", l.cat], ["Grupo", l.grupo], ["Natureza", l.natureza], ["Tipo", l.tipo],
+      ["Valor nesta fatura", brl(x.val)], ["De onde veio", l.origem]
+    ],
+    podeExcluir: false
+  });
 }
 
 // depois de salvar ou excluir, as visões precisam ser recalculadas
