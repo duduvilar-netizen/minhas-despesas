@@ -99,6 +99,12 @@
   .tabEmp span:not(:first-child) { text-align:right; }
   .tabEmp.cab { font-weight:700; color:#666; font-size:.75rem; cursor:default; }
   .tabEmp.sel { background:#e8f1fb; border-radius:6px; }
+  /* resumo "desde a sua última visita" */
+  .novidades { border:2px solid #f5c542; background:#fffbea; }
+  .novidades h2 { display:flex; align-items:center; gap:6px; }
+  .novidades .porPessoa { font-size:.88rem; color:#444; margin:6px 0 4px; }
+  .novidades .item { border-bottom-color:#f1e6b8; }
+  .novidades .mais { width:auto; margin:6px 0 0; padding:6px 0; background:none; color:var(--cor); font-size:.88rem; }
   /* importação */
   .imp { display:flex; gap:10px; align-items:flex-start; padding:10px 0; border-bottom:1px solid #eee; }
   .imp:last-child { border-bottom:0; }
@@ -173,6 +179,7 @@
   <div id="msg"></div>
 
   <section class="vista ativa" id="vLancar">
+  <div class="card novidades" id="novidades" style="display:none"></div>
   <div class="card">
     <label for="sms" style="margin-top:0">Colar SMS do banco (opcional)</label>
     <textarea id="sms" placeholder="Compra aprovada no AZUL INFINITE - LOJA valor R$ 50,00 e 27/11/2026 as 14h30"></textarea>
@@ -733,6 +740,7 @@ $("form").onsubmit = async ev => {
       throw new Error(`a tabela "${cfg.tabela}" não tem as colunas esperadas (Data, Pessoa, Categoria…).`);
 
     await gravarSemDuplicar(linha, cols);
+    marcarVisto(linha, cols);
 
     const txt = t === "Despesa" && d.n > 1 ? `${d.n}x de ${brl(Math.round(total / d.n * 100) / 100)} (total ${brl(total)})` : brl(total);
     aviso(ehTransferencia()
@@ -788,6 +796,7 @@ async function carregarUltimos() {
     const dados = await graph(urlTabela() + "/rows?$select=index,values");
     linhasTabela = dados.value.map(r => ({ index: r.index, v: r.values[0] }));
     await desenharUltimos();
+    await verificarNovidades();
   } catch (e) {
     box.innerHTML = ""; const d = document.createElement("div"); d.className = "vazio";
     d.textContent = "Erro: " + e.message; box.appendChild(d);
@@ -1689,7 +1698,7 @@ async function salvarImportacao() {
       "lançado por": it.pessoa, "lancado por": it.pessoa
     };
     const linha = cols.map(c => { const kk = c.toLowerCase(); return kk in mapa ? mapa[kk] : null; });
-    try { await gravarSemDuplicar(linha, cols); it.salvo = true; it.erroSalvar = ""; ok++; }
+    try { await gravarSemDuplicar(linha, cols); marcarVisto(linha, cols); it.salvo = true; it.erroSalvar = ""; ok++; }
     catch (e) { it.erroSalvar = e.message; }
   }
   invalidarVisoes(); carregarUltimos();
@@ -1756,6 +1765,99 @@ async function detalheDaFatura(x) {
   let extra = null;
   try { extra = await buscarOrigem(l); } catch { extra = null; }
   if ($("modalDet").classList.contains("aberto") && $("detConteudo").querySelector("h3")?.textContent === (l.desc || x.desc)) montar(extra || {});
+}
+
+
+// ===================================================================
+// RESUMO "DESDE A SUA ÚLTIMA VISITA"
+// Cada aparelho guarda a "assinatura" dos lançamentos que já viu.
+// O que este aparelho lança já entra como visto.
+// ===================================================================
+const VISTOS_KEY = "vistosDespesas";
+function lerVistos() { try { return JSON.parse(localStorage.getItem(VISTOS_KEY)); } catch { return null; } }
+function gravarVistos(v) { try { localStorage.setItem(VISTOS_KEY, JSON.stringify(v)); } catch {} }
+function assinatura(v, k) {
+  const val = Math.round((Number(v[k.V]) || 0) * 100);
+  return [Math.round(Number(v[k.D]) || 0), normal(v[k.De]), val, normal(v[k.Co]), normal(v[k.P]), normal(v[k.C])].join("|");
+}
+function contarAssinaturas(linhas, k) {
+  const m = {};
+  linhas.forEach(r => { if (r.v[k.D] === "" || r.v[k.D] == null) return; const a = assinatura(r.v, k); m[a] = (m[a] || 0) + 1; });
+  return m;
+}
+async function marcarVisto(linha, cols) {
+  try {
+    const k = idxCols(cols || await lerColunas()), vistos = lerVistos();
+    if (!vistos) return; // ainda não inicializado: a 1ª leitura marca tudo como visto
+    const a = assinatura(linha, k); vistos[a] = (vistos[a] || 0) + 1; gravarVistos(vistos);
+  } catch {}
+}
+let novidades = [];
+async function verificarNovidades() {
+  if (!linhasTabela) return;
+  const k = idxCols(await lerColunas());
+  let vistos = lerVistos();
+  if (!vistos) { gravarVistos(contarAssinaturas(linhasTabela, k)); return; } // primeira vez neste aparelho
+  const usados = {};
+  novidades = [];
+  // percorre do mais antigo ao mais novo; o que passar da contagem já vista é novidade
+  [...linhasTabela].sort((a, b) => a.index - b.index).forEach(r => {
+    if (r.v[k.D] === "" || r.v[k.D] == null) return;
+    const a = assinatura(r.v, k); usados[a] = (usados[a] || 0) + 1;
+    if (usados[a] > (vistos[a] || 0)) novidades.push(r);
+  });
+  desenharNovidades();
+}
+function desenharNovidades(mostrarTudo = false) {
+  const box = $("novidades");
+  if (!novidades.length) { box.style.display = "none"; return; }
+  lerColunas().then(cols => {
+    const k = idxCols(cols);
+    const ord = [...novidades].sort((a, b) => (b.v[k.D] - a.v[k.D]) || (b.index - a.index));
+    const porPessoa = {};
+    ord.forEach(r => {
+      const p = r.v[k.P] || "—", rec = r.v[k.T] === "Receita";
+      porPessoa[p] ||= { n: 0, desp: 0, rec: 0 };
+      porPessoa[p].n++; porPessoa[p][rec ? "rec" : "desp"] += Number(r.v[k.V]) || 0;
+    });
+    box.innerHTML = `<h2>🔔 Desde a sua última visita</h2><div class="porPessoa"></div><div class="lista"></div>`;
+    box.querySelector(".porPessoa").textContent = `${ord.length} novo${ord.length > 1 ? "s" : ""} lançamento${ord.length > 1 ? "s" : ""} · ` +
+      Object.entries(porPessoa).map(([p, x]) => `${p}: ${x.n} (${x.desp ? brl(x.desp) : ""}${x.desp && x.rec ? " / " : ""}${x.rec ? "+" + brl(x.rec) : ""})`).join(" · ");
+    const lista = box.querySelector(".lista");
+    const LIM = 5;
+    (mostrarTudo ? ord : ord.slice(0, LIM)).forEach(r => {
+      const v = r.v, rec = v[k.T] === "Receita", n = Number(v[k.N]) || 1;
+      const el = document.createElement("div"); el.className = "item clic";
+      el.innerHTML = '<div class="info"><div class="desc"></div><div class="sub"></div></div><div class="val"></div>';
+      el.querySelector(".desc").textContent = (v[k.De] || "(sem descrição)") + (n > 1 ? ` · ${n}x` : "");
+      el.querySelector(".sub").textContent = [serialParaTexto(v[k.D]), v[k.P], v[k.C], v[k.Co]].filter(Boolean).join(" · ");
+      el.querySelector(".val").className = "val" + (rec ? " rec" : "");
+      el.querySelector(".val").textContent = (rec ? "+ " : "") + brl(Number(v[k.V]) || 0);
+      el.onclick = () => detalheDeLinha(r);
+      lista.appendChild(el);
+    });
+    if (!mostrarTudo && ord.length > LIM) {
+      const m = document.createElement("button"); m.type = "button"; m.className = "mais";
+      m.textContent = `Ver todos os ${ord.length}`; m.onclick = () => desenharNovidades(true); box.appendChild(m);
+    }
+    const ok = document.createElement("button"); ok.type = "button"; ok.className = "sec"; ok.textContent = "✓ Marcar como visto";
+    ok.onclick = () => { gravarVistos(contarAssinaturas(linhasTabela, k)); novidades = []; box.style.display = "none"; };
+    box.appendChild(ok);
+    box.style.display = "";
+  });
+}
+// abre a ficha de qualquer linha da tblEntrada
+async function detalheDeLinha(r) {
+  const pos = ultimos.findIndex(x => x.index === r.index);
+  if (pos >= 0) return detalheDaPlanilha(pos);
+  const cols = await lerColunas(), k = idxCols(cols), v = r.v, n = Number(v[k.N]) || 1;
+  detAtual = null;
+  abrirDetalhe({
+    titulo: v[k.De] || "(sem descrição)", valor: Number(v[k.V]) || 0, receita: v[k.T] === "Receita",
+    tags: [v[k.T], v[k.C], n > 1 ? `${n}x` : ""],
+    campos: cols.map((c, i) => [c, fmtCelula(c, v[i])]).filter(([c]) => !/^descrição$|^descricao$/i.test(c)),
+    podeExcluir: false
+  });
 }
 
 // depois de salvar ou excluir, as visões precisam ser recalculadas
