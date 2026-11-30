@@ -105,6 +105,20 @@
   .novidades .porPessoa { font-size:.88rem; color:#444; margin:6px 0 4px; }
   .novidades .item { border-bottom-color:#f1e6b8; }
   .novidades .mais { width:auto; margin:6px 0 0; padding:6px 0; background:none; color:var(--cor); font-size:.88rem; }
+  /* telas de aluguel / moradia */
+  .orcLinha { padding:8px 0; border-bottom:1px solid #eee; }
+  .orcLinha:last-child { border-bottom:0; }
+  .orcLinha label { margin:0 0 4px; display:flex; justify-content:space-between; gap:8px; }
+  .orcLinha label small { font-weight:400; }
+  .orcLinha .valorBox input { font-size:1.05rem; text-align:right; padding-left:40px; }
+  .orcTotal { display:flex; justify-content:space-between; font-weight:700; padding:10px 0 0; }
+  .irGrade { display:grid; grid-template-columns:1fr auto; gap:6px 10px; align-items:center; font-size:.9rem; }
+  .irGrade input { padding:8px; min-height:38px; font-size:.95rem; text-align:right; width:130px; }
+  .irGrade .chk { display:flex; align-items:center; gap:8px; }
+  .irGrade .chk input { width:20px; min-height:0; height:20px; accent-color:var(--cor); }
+  .irGrade .sep { grid-column:1/-1; border-top:1px solid #e3e7ec; margin:4px 0; }
+  .irGrade .res { font-weight:800; font-size:1.05rem; }
+  .nota { font-size:.76rem; color:#7a5c00; background:#fff7e0; border-radius:6px; padding:4px 8px; margin-top:4px; }
   /* importação */
   .imp { display:flex; gap:10px; align-items:flex-start; padding:10px 0; border-bottom:1px solid #eee; }
   .imp:last-child { border-bottom:0; }
@@ -260,6 +274,24 @@
     <div id="prevConteudo"><div class="card carregando">Entre na conta para ver a previsão.</div></div>
   </section>
 
+  <section class="vista" id="vAluRec">
+    <div class="card">
+      <label style="margin-top:0">Mês de competência</label>
+      <div class="chips" id="arMeses"></div>
+      <div class="info-auto" style="display:block" id="arConta"></div>
+    </div>
+    <div id="arConteudo"><div class="card carregando">Entre na conta para ver.</div></div>
+  </section>
+
+  <section class="vista" id="vAluDesp">
+    <div class="card">
+      <label style="margin-top:0">Mês de competência</label>
+      <div class="chips" id="adMeses"></div>
+      <div class="info-auto" style="display:block" id="adConta"></div>
+    </div>
+    <div id="adConteudo"><div class="card carregando">Entre na conta para ver.</div></div>
+  </section>
+
   <section class="vista" id="vImp">
     <div class="card">
       <label for="impTexto" style="margin-top:0">Cole aqui a lista de lançamentos</label>
@@ -299,6 +331,8 @@
   <button type="button" data-v="vLancar" class="ativa"><span>➕</span>Lançar despesa / receita</button>
   <button type="button" data-v="vPrev"><span>📈</span>Previsão (Dudu, Luana, Empresa)</button>
   <button type="button" data-v="vFat"><span>💳</span>Faturas dos cartões</button>
+  <button type="button" data-v="vAluRec"><span>🏢</span>Aluguel SP – receitas</button>
+  <button type="button" data-v="vAluDesp"><span>🏠</span>Moradia Recife – despesas</button>
   <button type="button" data-v="vImp"><span>📥</span>Importar lançamentos</button>
   <button type="button" data-v="cfg"><span>⚙️</span>Configurações</button>
 </nav>
@@ -1038,12 +1072,14 @@ function abrirAba(id) {
   document.querySelectorAll(".vista").forEach(v => v.classList.toggle("ativa", v.id === id));
   document.querySelectorAll("#menu button").forEach(b => b.classList.toggle("ativa", b.dataset.v === id));
   $("cfgBox").style.display = id === "vLancar" ? "" : "none";
-  const t = { vLancar: null, vPrev: "📈 Previsão", vFat: "💳 Faturas", vImp: "📥 Importar" }[id];
+  const t = { vLancar: null, vPrev: "📈 Previsão", vFat: "💳 Faturas", vImp: "📥 Importar", vAluRec: "🏢 Aluguel SP", vAluDesp: "🏠 Moradia Recife" }[id];
   if (t) { $("titulo").textContent = t; $("topo").className = ""; } else atualizarTipo();
   window.scrollTo(0, 0);
   if (!conta) return;
   if (id === "vPrev" && !prev.carregado) carregarPrevisao();
   if (id === "vFat" && !fat.carregado) carregarFaturas();
+  if (id === "vAluRec") abrirTelaOrc("rec");
+  if (id === "vAluDesp") abrirTelaOrc("desp");
 }
 
 // ===================================================================
@@ -1858,6 +1894,242 @@ async function detalheDeLinha(r) {
     campos: cols.map((c, i) => [c, fmtCelula(c, v[i])]).filter(([c]) => !/^descrição$|^descricao$/i.test(c)),
     podeExcluir: false
   });
+}
+
+
+// ===================================================================
+// TELAS "ALUGUEL SP – RECEITAS" e "MORADIA RECIFE – DESPESAS"
+// Leem e gravam direto nas células do mês na aba Orçamento.
+// Linhas que juntam dois valores são gravadas como soma (=a+b), para
+// a planilha guardar a divisão (ex.: IPTU + Energia, Água + Gás).
+// ===================================================================
+const ORC_ABA = "Orçamento";
+const TELAS_ORC = {
+  rec: {
+    alvo: "arConteudo", chips: "arMeses", contaBox: "arConta",
+    blocos: [
+      { titulo: "Recebido do inquilino", tipo: "Receita", linhas: [
+        { id: "aluguel", grupo: "Receitas", linha: "Receitas com Aluguel", partes: ["Aluguel"] },
+        { id: "repCond", grupo: "Receitas", linha: "Repasse Condominio SP + IPTU", partes: ["Repasse condomínio", "Repasse IPTU"] },
+        { id: "repAgua", grupo: "Receitas", linha: "Repasse Receita Água Gás", partes: ["Repasse água e gás"] }
+      ]},
+      { titulo: "Despesas do apartamento (pagas pela Luana)", tipo: "Despesa", linhas: [
+        { id: "cond", grupo: "Fixas – APT SP", linha: "Condomínio", partes: ["Condomínio (boleto)"] },
+        { id: "iptu", grupo: "Fixas – APT SP", linha: "IPTU", partes: ["IPTU"] },
+        { id: "agua", grupo: "Fixas – APT SP", linha: "Água e Gás", partes: ["Água e gás"] }
+      ]}
+    ],
+    ir: { grupo: "Fixas – APT SP", linha: "IR sobre aluguel (carnê-leão)" }
+  },
+  desp: {
+    alvo: "adConteudo", chips: "adMeses", contaBox: "adConta",
+    blocos: [
+      { titulo: "Moradia em Recife", tipo: "Despesa", linhas: [
+        { id: "aluguel", grupo: "Fixas – Moradia", linha: "Aluguel", partes: ["Aluguel"] },
+        { id: "cond", grupo: "Fixas – Moradia", linha: "Condomínio", partes: ["Condomínio"] },
+        { id: "iptuEn", grupo: "Fixas – Moradia", linha: "IPTU + Energia", partes: ["IPTU", "Energia"] },
+        { id: "celpe", grupo: "Fixas – Moradia", linha: "Energia Celpe", partes: ["Energia Celpe"] },
+        { id: "aguaGas", grupo: "Fixas – Moradia", linha: "Água e Gás", partes: ["Água", "Gás"] }
+      ]}
+    ]
+  }
+};
+const orc = { dados: null, mes: null, tela: null, valores: {}, irManual: false, brutoManual: false };
+
+// número em texto de célula -> partes (aceita "=353.97+135")
+function partesDaCelula(valor, formula, qtd) {
+  const f = String(formula || "").replace(/\s/g, "");
+  if (qtd > 1) {
+    const m = f.match(/^=(-?\d+(?:\.\d+)?)((?:\+-?\d+(?:\.\d+)?)+)$/);
+    if (m) {
+      const ps = [Number(m[1]), ...m[2].split("+").filter(Boolean).map(Number)];
+      if (ps.length === qtd) return { partes: ps, dividido: true };
+    }
+    const tot = Number(valor) || 0;
+    return { partes: [tot, ...Array(qtd - 1).fill(0)], dividido: tot === 0 };
+  }
+  return { partes: [Number(valor) || 0], dividido: true };
+}
+const colunaLetra = i => { let s = ""; i++; while (i) { const r = (i - 1) % 26; s = String.fromCharCode(65 + r) + s; i = Math.floor((i - 1) / 26); } return s; };
+
+async function carregarOrcamento() {
+  const r = await graph(`${urlAba(ORC_ABA)}/range(address='A1:AC120')?$select=values,formulas`);
+  const v = r.values, fm = r.formulas;
+  const iCab = v.findIndex(l => String(l[0]).trim() === "Tipo" && String(l[2]).trim() === "Linha");
+  if (iCab < 0) throw new Error("não encontrei o cabeçalho da aba Orçamento.");
+  const meses = [];
+  v[iCab].forEach((x, c) => { if (c >= 5 && typeof x === "number") meses.push({ txt: serialParaMes(x), col: c }); });
+  orc.dados = { v, fm, iCab, meses };
+}
+function acharLinha(grupo, linha) {
+  const { v, iCab } = orc.dados;
+  for (let i = iCab + 1; i < v.length; i++)
+    if (normal(v[i][1]) === normal(grupo) && normal(v[i][2]) === normal(linha)) return i;
+  return -1;
+}
+
+async function abrirTelaOrc(qual) {
+  const T = TELAS_ORC[qual]; orc.tela = qual; orc.irManual = false; orc.brutoManual = false;
+  // limpa a outra tela para não haver botões/campos repetidos
+  Object.entries(TELAS_ORC).forEach(([k, X]) => { if (k !== qual) { $(X.alvo).innerHTML = ""; $(X.chips).innerHTML = ""; } });
+  const alvo = $(T.alvo);
+  if (!conta) { alvo.innerHTML = '<div class="card carregando">Entre na conta para ver.</div>'; return; }
+  alvo.innerHTML = '<div class="card carregando">Lendo o Orçamento…</div>';
+  try {
+    await carregarOrcamento();
+    const lista = orc.dados.meses.map(m => m.txt);
+    if (!orc.mes || !lista.includes(orc.mes)) orc.mes = lista.includes(mesAtualTxt()) ? mesAtualTxt() : lista[lista.length - 1];
+    desenharTelaOrc();
+  } catch (e) { erroNoCard(alvo, e); }
+}
+
+function desenharTelaOrc() {
+  const T = TELAS_ORC[orc.tela], alvo = $(T.alvo);
+  const { v, fm, meses } = orc.dados, m = meses.find(x => x.txt === orc.mes);
+  // chips de mês
+  const ch = $(T.chips); ch.innerHTML = "";
+  meses.forEach(x => {
+    const b = document.createElement("button"); b.type = "button"; b.className = "chip" + (x.txt === orc.mes ? " ativo" : "");
+    b.textContent = x.txt; b.onclick = () => { orc.mes = x.txt; orc.irManual = false; orc.brutoManual = false; desenharTelaOrc(); };
+    ch.appendChild(b);
+  });
+  ch.querySelector(".ativo")?.scrollIntoView({ inline: "center", block: "nearest" });
+
+  alvo.innerHTML = ""; orc.valores = {};
+  const donos = new Set();
+  T.blocos.forEach(bl => {
+    const c = document.createElement("div"); c.className = "card";
+    c.innerHTML = `<h2 style="margin-bottom:4px"></h2><div class="linhas"></div><div class="orcTotal"><span>Total</span><span class="tot"></span></div>`;
+    c.querySelector("h2").textContent = bl.titulo;
+    const box = c.querySelector(".linhas");
+    bl.linhas.forEach(L => {
+      const i = acharLinha(L.grupo, L.linha);
+      if (i < 0) { const d = document.createElement("div"); d.className = "nota"; d.textContent = `Linha "${L.linha}" não encontrada no Orçamento.`; box.appendChild(d); return; }
+      donos.add(String(v[i][4]).trim());
+      const { partes, dividido } = partesDaCelula(v[i][m.col], fm[i][m.col], L.partes.length);
+      orc.valores[L.id] = { linha: i, col: m.col, partes: [...partes], orcado: [...partes], L };
+      L.partes.forEach((rot, j) => {
+        const d = document.createElement("div"); d.className = "orcLinha";
+        d.innerHTML = `<label><span></span><small></small></label><div class="valorBox"><span>R$</span><input type="text" inputmode="numeric" autocomplete="off"></div>`;
+        d.querySelector("label span").textContent = rot;
+        d.querySelector("small").textContent = "orçado " + brl(partes[j]);
+        const inp = d.querySelector("input"); inp.value = formatarValor(partes[j]);
+        inp.addEventListener("input", () => {
+          const dig = inp.value.replace(/\D/g, "").replace(/^0+/, "").slice(0, 11);
+          inp.value = dig ? formatarValor(Number(dig) / 100) : "";
+          orc.valores[L.id].partes[j] = dig ? Number(dig) / 100 : 0;
+          atualizarTotaisOrc();
+        });
+        box.appendChild(d);
+        if (j === 0 && L.partes.length > 1 && !dividido) {
+          const n = document.createElement("div"); n.className = "nota";
+          n.textContent = `No orçamento este valor está junto (${L.partes.join(" + ")}). Ajuste a divisão.`;
+          box.appendChild(n);
+        }
+      });
+    });
+    c.dataset.bloco = bl.titulo;
+    alvo.appendChild(c);
+  });
+  $(T.contaBox).textContent = `💳 Competência ${orc.mes} · ` + [...donos].map(p => `vai para a conta de ${p} (${contaDe(p, "conta") || "conta"})`).join(" · ");
+
+  if (T.ir) desenharIR();
+  const bs = document.createElement("div"); bs.className = "card";
+  bs.innerHTML = `<button type="button" id="btnOrcSalvar">Salvar valores reais de ${orc.mes}</button>
+    <small>Grava estes valores no Orçamento, no mês ${orc.mes}. Os outros meses continuam com o valor orçado.</small>`;
+  alvo.appendChild(bs);
+  $("btnOrcSalvar").onclick = salvarTelaOrc;
+  atualizarTotaisOrc();
+}
+
+// ----- IR sobre o aluguel (carnê-leão) -----
+function irTabela2026(base, rendimento) {
+  const faixas = [[2428.80, 0, 0], [2826.65, 0.075, 182.16], [3751.05, 0.15, 394.16], [4664.68, 0.225, 675.49], [Infinity, 0.275, 908.73]];
+  const f = faixas.find(x => base <= x[0]);
+  const bruto = Math.max(0, base * f[1] - f[2]);
+  let redutor = 0;
+  if (rendimento <= 5000) redutor = Math.min(312.89, bruto);
+  else if (rendimento <= 7350) redutor = Math.max(0, Math.min(978.62 - 0.133145 * rendimento, bruto));
+  return { aliquota: f[1], deduzir: f[2], bruto, redutor, imposto: Math.round((bruto - redutor) * 100) / 100 };
+}
+function desenharIR() {
+  const T = TELAS_ORC[orc.tela], { v, fm } = orc.dados, m = orc.dados.meses.find(x => x.txt === orc.mes);
+  const i = acharLinha(T.ir.grupo, T.ir.linha);
+  const c = document.createElement("div"); c.className = "card"; c.id = "irCard";
+  c.innerHTML = `<h2 style="margin-bottom:8px">IR sobre o aluguel (carnê-leão)</h2>
+    <div class="irGrade">
+      <span>Rendimento (aluguel + repasses de condomínio e IPTU)</span><input id="irBruto" inputmode="numeric">
+      <div class="sep"></div>
+      <span class="chk"><input type="checkbox" id="irDedCond" checked> Condomínio pago</span><span id="irVCond"></span>
+      <span class="chk"><input type="checkbox" id="irDedIptu" checked> IPTU pago</span><span id="irVIptu"></span>
+      <span class="chk"><input type="checkbox" id="irDedAgua" checked> Água e gás pagos</span><span id="irVAgua"></span>
+      <span>Dependentes (qtd × valor)</span><span><input id="irDepQtd" inputmode="numeric" style="width:44px"> × <input id="irDepVal" inputmode="numeric" style="width:80px"></span>
+      <span>Outras deduções</span><input id="irOutras" inputmode="numeric">
+      <div class="sep"></div>
+      <span>Base de cálculo</span><span id="irBase"></span>
+      <span>Alíquota / parcela a deduzir</span><span id="irAliq"></span>
+      <span>Redutor 2026</span><span id="irRed"></span>
+      <div class="sep"></div>
+      <span class="res">IR do mês</span><input id="irValor" inputmode="numeric" class="res">
+    </div>
+    <div class="nota" id="irNota" style="background:#eef3f8;color:#444"></div>`;
+  $(TELAS_ORC[orc.tela].alvo).appendChild(c);
+  orc.irLinha = i; orc.irCol = m.col;
+  const orcIR = i >= 0 ? Number(v[i][m.col]) || 0 : 0;
+  $("irNota").textContent = i >= 0 ? `Orçado no Orçamento para ${orc.mes}: ${brl(orcIR)}. Ao salvar, o IR calculado (ou o que você digitar) substitui esse valor.` : "Linha do IR não encontrada no Orçamento.";
+  const moeda = (id, val) => { const el = $(id); el.value = formatarValor(val); el.addEventListener("input", () => { const d = el.value.replace(/\D/g, "").replace(/^0+/, "").slice(0, 11); el.value = d ? formatarValor(Number(d) / 100) : ""; if (id === "irValor") orc.irManual = true; if (id === "irBruto") orc.brutoManual = true; calcularIR(); }); };
+  moeda("irBruto", 0); moeda("irOutras", 0); moeda("irDepVal", 189.59); moeda("irValor", 0);
+  $("irDepQtd").value = "2"; $("irDepQtd").oninput = calcularIR;
+  ["irDedCond", "irDedIptu", "irDedAgua"].forEach(x => $(x).onchange = calcularIR);
+}
+const lerMoeda = id => paraNumero($(id).value || "0") || 0;
+function calcularIR() {
+  if (!$("irCard")) return;
+  const V = orc.valores, soma = id => V[id] ? V[id].partes.reduce((a, b) => a + b, 0) : 0;
+  if (!orc.brutoManual) $("irBruto").value = formatarValor(soma("aluguel") + soma("repCond"));
+  const bruto = lerMoeda("irBruto");
+  const cond = soma("cond"), iptu = soma("iptu"), agua = soma("agua");
+  $("irVCond").textContent = "− " + brl(cond); $("irVIptu").textContent = "− " + brl(iptu); $("irVAgua").textContent = "− " + brl(agua);
+  const deps = (parseInt($("irDepQtd").value, 10) || 0) * lerMoeda("irDepVal");
+  const ded = ($("irDedCond").checked ? cond : 0) + ($("irDedIptu").checked ? iptu : 0) + ($("irDedAgua").checked ? agua : 0) + deps + lerMoeda("irOutras");
+  const base = Math.max(0, bruto - ded);
+  const r = irTabela2026(base, bruto);
+  $("irBase").textContent = brl(base);
+  $("irAliq").textContent = `${(r.aliquota * 100).toLocaleString("pt-BR")}% / − ${brl(r.deduzir)}`;
+  $("irRed").textContent = r.redutor ? "− " + brl(r.redutor) : "—";
+  if (!orc.irManual) $("irValor").value = formatarValor(r.imposto);
+}
+function atualizarTotaisOrc() {
+  const T = TELAS_ORC[orc.tela];
+  document.querySelectorAll(`#${T.alvo} .card[data-bloco]`).forEach((c, k) => {
+    const tot = T.blocos[k].linhas.reduce((a, L) => a + (orc.valores[L.id] ? orc.valores[L.id].partes.reduce((x, y) => x + y, 0) : 0), 0);
+    c.querySelector(".tot").textContent = brl(tot);
+  });
+  calcularIR();
+}
+
+async function salvarTelaOrc() {
+  const btn = $("btnOrcSalvar"); btn.disabled = true; btn.textContent = "Salvando…";
+  const n2 = x => Math.round(x * 100) / 100;
+  const escritas = Object.values(orc.valores).map(x => ({
+    end: colunaLetra(x.col) + (x.linha + 1),
+    conteudo: x.partes.length > 1 ? "=" + x.partes.map(n2).join("+") : n2(x.partes[0])
+  }));
+  if ($("irCard") && orc.irLinha >= 0) escritas.push({ end: colunaLetra(orc.irCol) + (orc.irLinha + 1), conteudo: n2(lerMoeda("irValor")) });
+  let ok = 0;
+  try {
+    for (const e of escritas) {
+      await graph(`${urlAba(ORC_ABA)}/range(address='${e.end}')`, { method: "PATCH",
+        body: JSON.stringify(typeof e.conteudo === "string" ? { formulas: [[e.conteudo]] } : { values: [[e.conteudo]] }) });
+      ok++;
+    }
+    invalidarVisoes();
+    aviso(`✅ Valores reais de ${orc.mes} salvos no Orçamento (${ok} células).`);
+    await carregarOrcamento(); orc.irManual = false; orc.brutoManual = false; desenharTelaOrc();
+  } catch (e) {
+    aviso(`Salvei ${ok} de ${escritas.length} valores. Erro: ${e.message}`, "erro");
+    btn.disabled = false; btn.textContent = `Salvar valores reais de ${orc.mes}`;
+  }
 }
 
 // depois de salvar ou excluir, as visões precisam ser recalculadas
