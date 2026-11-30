@@ -2356,6 +2356,18 @@ function desenharOrcamento() {
     $("btnFechar").onclick = () => fecharMes(prox);
   } else fBox.textContent = "Não encontrei o campo 'Último mês realizado' (Config!B14).";
 
+  // recorrentes lançados pelo app que caíram em dobro com cobranças reais
+  const dups = acharDuplicados();
+  if (dups.length) {
+    const c = document.createElement("div"); c.className = "card novidades"; c.style.borderColor = "#d33";
+    const meses = dups.reduce((a, d) => a + d.meses.length, 0);
+    c.innerHTML = `<h2>⚠️ ${meses} parcela${meses > 1 ? "s" : ""} de recorrente em dobro</h2>
+      <div class="porPessoa">${[...new Set(dups.map(d => d.L.linha))].join(", ")}: a fatura já tem a cobrança real e o app também lançou a parcela.</div>
+      <button type="button" id="btnDups">Ver e corrigir</button>`;
+    alvo.appendChild(c);
+    $("btnDups").onclick = () => previaDuplicados(dups);
+  }
+
   // recorrentes de cartão ainda no orçamento (a partir de C)
   const pend = OB.linhas.filter(L => L.tipo === "Recorrente" && ehCartao(L.meio) && OB.meses.some(m => m.serial >= C && (Number(OB.v[L.row][m.col]) || 0) > 0));
   if (pend.length) {
@@ -2578,7 +2590,10 @@ async function previaMigracao(pend) {
     // valores por mês (pula meses com cobrança real já lançada)
     const meses = OB.meses.filter(m => m.serial >= C).map(m => {
       const orc = Number(OB.v[L.row][m.col]) || 0;
-      const cobrado = rec ? reais.filter(l => l.mesImp === m.serial).filter(rec.casa).reduce((a, l) => a + l.val, 0) : 0;
+      const doMes = reais.filter(l => l.mesImp === m.serial);
+      let cobrado = rec ? doMes.filter(rec.casa).reduce((a, l) => a + l.val, 0) : 0;
+      // sem chave que case: mesma categoria e valor parecido também conta como já cobrado
+      if (!cobrado && orc > 0) cobrado = doMes.filter(l => normal(l.cat) === normal(L.cat) && Math.abs(l.val - orc) <= Math.max(1, orc * 0.1)).reduce((a, l) => a + l.val, 0);
       return { serial: m.serial, valor: Math.max(0, Math.round((orc - cobrado) * 100) / 100) };
     });
     // agrupa meses seguidos com o mesmo valor em uma compra parcelada
@@ -2622,6 +2637,97 @@ async function previaMigracao(pend) {
       aviso(`✅ ${total} compras recorrentes lançadas no cartão a partir de ${serialParaMes(C)}.`);
       await abrirOrcamento(); carregarUltimos();
     } catch (e) { b.disabled = false; b.textContent = "Confirmar"; aviso("Parei no meio: " + e.message + ". Abra o Orçamento de novo para ver o que falta.", "erro"); }
+  };
+  $("modalOrc").classList.add("aberto");
+}
+
+
+// ---------- duplicados: parcela recorrente do app + cobrança real no mesmo mês ----------
+function acharDuplicados() {
+  if (!fat.base) return [];
+  const comSegs = OB.linhas.filter(L => L.segs.length);
+  const tol = v => Math.max(1, Math.abs(v) * 0.1);
+  // linha da fatura que é parcela lançada pelo app (de qualquer recorrente)
+  const ehDoApp = l => comSegs.some(L => semParcela(l.desc) === normal(L.linha) &&
+    L.segs.some(sg => l.mesImp >= sg.ini && difMeses(sg.ini, l.mesImp) < sg.n && normal(sg.conta) === normal(l.conta) && Math.abs(sg.parcela - l.val) < 0.02));
+  const reais = fat.base.linhas.filter(l => typeof l.mesImp === "number" && l.val > 0 && !ehDoApp(l));
+  const usadas = new Set(), porLinha = new Map();
+  const marcar = (L, sg, m, motivo) => {
+    if (!porLinha.has(L)) porLinha.set(L, { L, meses: [] });
+    const d = porLinha.get(L);
+    if (!d.meses.some(x => x.m === m && x.sg === sg)) d.meses.push({ sg, m, motivo });
+  };
+  // 1º: o mesmo recorrente lançado duas vezes pelo app
+  comSegs.forEach(L => {
+    const ord = [...L.segs].sort((a, b) => a.index - b.index);
+    ord.forEach((sg, i) => {
+      for (let k = 0; k < sg.n; k++) {
+        const m = addMes(sg.ini, k);
+        if (ord.slice(0, i).some(o => m >= o.ini && difMeses(o.ini, m) < o.n)) marcar(L, sg, m, "lançado 2 vezes pelo app");
+      }
+    });
+  });
+  // 2º e 3º: cobrança real pela chave do recorrente; depois pela mesma categoria e valor parecido
+  for (const passo of ["chave", "categoria"]) {
+    comSegs.forEach(L => L.segs.forEach(sg => {
+      for (let k = 0; k < sg.n; k++) {
+        const m = addMes(sg.ini, k);
+        if (porLinha.get(L)?.meses.some(x => x.m === m && x.sg === sg)) continue;
+        const r = reais.find(l => !usadas.has(l) && l.mesImp === m && (passo === "chave"
+          ? L.rec && L.rec.casa(l)
+          : normal(l.cat) === normal(L.cat) && Math.abs(l.val - sg.parcela) <= tol(sg.parcela)));
+        if (r) { usadas.add(r); marcar(L, sg, m, `já cobrado: ${r.desc} (${r.conta}) ${brl(r.val)}`); }
+      }
+    }));
+  }
+  return [...porLinha.values()].map(d => ({ ...d, meses: d.meses.sort((a, b) => a.m - b.m) }));
+}
+
+function previaDuplicados(dups) {
+  $("moTitulo").textContent = "Recorrentes em dobro";
+  $("moCorpo").innerHTML = `<div style="font-size:.9rem">Desmarque o que não for duplicado. As parcelas marcadas saem da compra recorrente lançada pelo app (a cobrança real fica).</div>
+    <div class="prevLista">${dups.map((d, i) => d.meses.map((x, j) => `<label style="display:flex;gap:8px;align-items:flex-start;padding:5px 0;border-bottom:1px solid #e3e7ec;font-weight:400;margin:0">
+      <input type="checkbox" data-d="${i}" data-j="${j}" checked style="width:auto;margin-top:3px">
+      <span><b>${serialParaMes(x.m)} · ${d.L.linha.replace(/</g, "&lt;")}</b> ${brl(x.sg.parcela)}<br><small>${x.motivo.replace(/</g, "&lt;")}</small></span></label>`).join("")).join("")}</div>`;
+  $("moExcluir").style.display = "none";
+  $("moSalvar").disabled = false; $("moSalvar").textContent = "Corrigir";
+  $("moSalvar").onclick = async () => {
+    const tirar = new Map(); // seg -> Set(meses)
+    document.querySelectorAll("#moCorpo input[type=checkbox]:checked").forEach(cb => {
+      const d = dups[+cb.dataset.d], x = d.meses[+cb.dataset.j];
+      if (!tirar.has(x.sg)) tirar.set(x.sg, { L: d.L, meses: new Set() });
+      tirar.get(x.sg).meses.add(x.m);
+    });
+    if (!tirar.size) return fecharModalOrc();
+    const b = $("moSalvar"); b.disabled = true; b.textContent = "Corrigindo…";
+    try {
+      const cols = await lerColunas(), apagar = [];
+      for (const [sg, { L, meses }] of tirar) {
+        // refaz a compra só com os meses que não estão em dobro
+        const runs = []; let cur = null;
+        for (let k = 0; k < sg.n; k++) {
+          const m = addMes(sg.ini, k);
+          if (meses.has(m)) { cur = null; continue; }
+          if (cur) cur.n++; else { cur = { ini: m, n: 1 }; runs.push(cur); }
+        }
+        for (const r of runs) {
+          const mapa = { "data": addMes(r.ini, -1), "pessoa": sg.pessoa || pessoaLanc(L.pessoa, sg.conta), "categoria": L.cat, "descrição": L.linha, "descricao": L.linha,
+            "conta / cartão": sg.conta, "valor total (r$)": Math.round(sg.parcela * r.n * 100) / 100, "nº parcelas": r.n,
+            "o que comprei": MARCA_REC + L.linha, "lançado por": sg.pessoa || L.pessoa, "lancado por": sg.pessoa || L.pessoa };
+          const linha = cols.map(c => { const kk = c.toLowerCase(); return kk in mapa ? mapa[kk] : null; });
+          await gravarSemDuplicar(linha, cols);
+        }
+        apagar.push(sg.index);
+      }
+      for (const idx of apagar.sort((a, b) => b - a)) {
+        let r = await graphBruto(`${urlTabela()}/rows/itemAt(index=${idx})`, { method: "DELETE" });
+        if (!r.ok) r = await graphBruto(`${urlTabela()}/rows/itemAt(index=${idx})/range/delete`, { method: "POST", body: JSON.stringify({ shift: "Up" }) });
+        if (!r.ok) throw new Error("não consegui apagar a linha " + (idx + 1) + " da aba Lançar");
+      }
+      fecharModalOrc(); invalidarVisoes(); linhasTabela = null;
+      aviso(`✅ ${[...tirar.values()].reduce((a, t) => a + t.meses.size, 0)} parcelas em dobro removidas.`);
+      await abrirOrcamento(); carregarUltimos();
+    } catch (e) { b.disabled = false; b.textContent = "Corrigir"; aviso("Parei no meio: " + e.message + ". Abra o Orçamento de novo para conferir.", "erro"); }
   };
   $("modalOrc").classList.add("aberto");
 }
