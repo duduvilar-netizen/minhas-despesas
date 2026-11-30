@@ -861,6 +861,7 @@ let linhasTabela = null; // cache das linhas da tblEntrada
   });
 })();
 
+const MARCA_REC = "Recorrente: "; // marca dos recorrentes lançados pelo app (coluna "O que comprei")
 function hojeSerial() {
   const d = new Date();
   return Math.round((Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - Date.UTC(1899, 11, 30)) / 86400000);
@@ -883,10 +884,14 @@ async function desenharUltimos() {
   const box = $("ultimos");
   if (!linhasTabela) return;
   const cols = await lerColunas(), k = idxCols(cols);
-  const limite = hojeSerial() - cfg.periodo;
+  const hoje = hojeSerial(), limite = hoje - cfg.periodo;
+  const iO = cols.findIndex(c => /o que comprei/i.test(c));
+  const h = new Date(), iniMes = Math.round((Date.UTC(h.getFullYear(), h.getMonth(), 1) - Date.UTC(1899, 11, 30)) / 86400000);
+  // só o que você lançou: sem os recorrentes automáticos e sem datas futuras; os do mês atual primeiro
   ultimos = linhasTabela
-    .filter(r => typeof r.v[k.D] === "number" && r.v[k.D] >= limite)
-    .sort((a, b) => (b.v[k.D] - a.v[k.D]) || (b.index - a.index));
+    .filter(r => typeof r.v[k.D] === "number" && r.v[k.D] >= limite && r.v[k.D] <= hoje + 1 &&
+      !(iO >= 0 && String(r.v[iO]).startsWith(MARCA_REC)))
+    .sort((a, b) => ((b.v[k.D] >= iniMes) - (a.v[k.D] >= iniMes)) || (b.v[k.D] - a.v[k.D]) || (b.index - a.index));
   box.innerHTML = "";
   const desp = ultimos.filter(r => r.v[k.T] !== "Receita").reduce((a, r) => a + (Number(r.v[k.V]) || 0), 0);
   const rec = ultimos.filter(r => r.v[k.T] === "Receita").reduce((a, r) => a + (Number(r.v[k.V]) || 0), 0);
@@ -1961,7 +1966,7 @@ async function marcarVisto(linha, cols) {
 let novidades = [];
 async function verificarNovidades() {
   if (!linhasTabela) return;
-  const k = idxCols(await lerColunas());
+  const colsN = await lerColunas(), k = idxCols(colsN), iOn = colsN.findIndex(c => /o que comprei/i.test(c));
   let vistos = lerVistos();
   if (!vistos) { gravarVistos(contarAssinaturas(linhasTabela, k)); return; } // primeira vez neste aparelho
   const usados = {};
@@ -1969,6 +1974,7 @@ async function verificarNovidades() {
   // percorre do mais antigo ao mais novo; o que passar da contagem já vista é novidade
   [...linhasTabela].sort((a, b) => a.index - b.index).forEach(r => {
     if (r.v[k.D] === "" || r.v[k.D] == null) return;
+    if (iOn >= 0 && String(r.v[iOn]).startsWith(MARCA_REC)) return; // recorrentes automáticos não são novidade
     const a = assinatura(r.v, k); usados[a] = (usados[a] || 0) + 1;
     if (usados[a] > (vistos[a] || 0)) novidades.push(r);
   });
@@ -2272,7 +2278,6 @@ async function salvarTelaOrc() {
 // - Tudo vale da competência escolhida em diante; meses anteriores não mudam.
 // ===================================================================
 const COL_TIPO = 33, COL_MEIO = 34;                // AH, AI
-const MARCA_REC = "Recorrente: ";
 const OB = { v: null, fm: null, iCab: -1, meses: [], linhas: [], fech: null, desde: null };
 
 function serialDoMesTxt(txt) { const m = OB.meses.find(x => x.txt === txt); return m ? m.serial : null; }
