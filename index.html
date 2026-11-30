@@ -676,14 +676,17 @@ async function graph(url, opcoes = {}, tentativa = 1) {
     if (ehFalhaRede(e)) throw new Error("a conexão com a Microsoft caiu. Verifique a internet e tente de novo.");
     throw e;
   }
-  if ([429, 503, 504].includes(resp.status) && tentativa < 4) {
+  // 503/504 num POST/DELETE pode ter sido executado mesmo assim: repetir duplicaria (ou apagaria a linha errada)
+  const metodoR = (opcoes.method || "GET").toUpperCase();
+  const podeRepetir = resp.status === 429 || (["GET", "PATCH"].includes(metodoR) && [503, 504].includes(resp.status));
+  if (podeRepetir && tentativa < 4) {
     await new Promise(r => setTimeout(r, 2000 * tentativa));
     return graph(url, opcoes, tentativa + 1);
   }
   if (!resp.ok) {
     if (resp.status === 404) throw new Error(await diagnosticar());
     const e = await resp.json().catch(() => ({}));
-    throw new Error(e?.error?.message || ("Erro " + resp.status));
+    throw new Error((e?.error?.message || "Erro") + " (" + resp.status + ")");
   }
   return resp.json();
 }
@@ -753,13 +756,18 @@ async function gravarSemDuplicar(linha, cols) {
       await graph(urlTabela() + "/rows/add", { method: "POST", body: JSON.stringify({ values: [linha] }) });
       return;
     } catch (e) {
-      if (!/conexão com a Microsoft caiu/.test(e.message) && ![502, 503, 504].some(c => e.message.includes(String(c)))) throw e;
+      if (!/conexão com a Microsoft caiu/.test(e.message) && ![502, 503, 504].some(c => e.message.includes("(" + c + ")"))) throw e;
       $("btnSalvar").textContent = "Conexão instável, conferindo…";
-      await new Promise(r => setTimeout(r, 2000 * tentativa));
-      try {
-        const dados = await graph(urlTabela() + "/rows?$select=values");
-        if (dados.value.slice(-10).some(r => igual(r.values[0]))) return; // já tinha gravado
-      } catch {}
+      // a Microsoft às vezes grava e só responde depois: confere algumas vezes antes de gravar de novo
+      let achou = false;
+      for (let espera = 0; espera < 3 && !achou; espera++) {
+        await new Promise(r => setTimeout(r, 3000 * (espera + 1)));
+        try {
+          const dados = await graph(urlTabela() + "/rows?$select=values");
+          achou = dados.value.slice(-15).some(r => igual(r.values[0]));
+        } catch {}
+      }
+      if (achou) return; // já tinha gravado
       if (tentativa === 3) throw e;
       $("btnSalvar").textContent = "Tentando de novo…";
     }
@@ -1155,7 +1163,8 @@ async function gs(url, opcoes = {}, tentativa = 1) {
   try { resp = await graphBruto(url, { ...opcoes, headers }); }
   catch (e) { if (tentativa < 4) { await esperar(2000 * tentativa); return gs(url, opcoes, tentativa + 1); } throw new Error("sem conexão com a Microsoft (" + e.message + ")"); }
   // planilha grande: o Excel pode demorar para recalcular -> tenta de novo
-  if ([429, 500, 502, 503, 504].includes(resp.status) && tentativa < 4) {
+  const metodoS = (opcoes.method || "GET").toUpperCase();
+  if ((resp.status === 429 || (["GET", "PATCH"].includes(metodoS) && [500, 502, 503, 504].includes(resp.status))) && tentativa < 4) {
     const ra = Number(resp.headers.get("Retry-After")) || 0;
     await esperar(Math.max(ra * 1000, 2500 * tentativa));
     return gs(url, opcoes, tentativa + 1);
@@ -2357,15 +2366,15 @@ function desenharOrcamento() {
   } else fBox.textContent = "Não encontrei o campo 'Último mês realizado' (Config!B14).";
 
   // recorrentes lançados pelo app que caíram em dobro com cobranças reais
-  const dups = acharDuplicados();
-  if (dups.length) {
+  const plano = planoArrumar(C);
+  if (plano.length) {
     const c = document.createElement("div"); c.className = "card novidades"; c.style.borderColor = "#d33";
-    const meses = dups.reduce((a, d) => a + d.meses.length, 0);
-    c.innerHTML = `<h2>⚠️ ${meses} parcela${meses > 1 ? "s" : ""} de recorrente em dobro</h2>
-      <div class="porPessoa">${[...new Set(dups.map(d => d.L.linha))].join(", ")}: a fatura já tem a cobrança real e o app também lançou a parcela.</div>
-      <button type="button" id="btnDups">Ver e corrigir</button>`;
+    const dobro = plano.reduce((a, p) => a + p.dobro, 0), faltam = plano.reduce((a, p) => a + p.faltam, 0);
+    c.innerHTML = `<h2>⚠️ Recorrentes do cartão para arrumar</h2>
+      <div class="porPessoa">${dobro ? `${dobro} parcela${dobro > 1 ? "s" : ""} em dobro` : ""}${dobro && faltam ? " e " : ""}${faltam ? `${faltam} ${faltam > 1 ? "meses" : "mês"} sem a parcela` : ""} de ${serialParaMes(C)} em diante: ${plano.map(p => p.L.linha).join(", ")}.</div>
+      <button type="button" id="btnArrumar">Ver e arrumar</button>`;
     alvo.appendChild(c);
-    $("btnDups").onclick = () => previaDuplicados(dups);
+    $("btnArrumar").onclick = () => previaArrumar(plano, C);
   }
 
   // recorrentes de cartão ainda no orçamento (a partir de C)
@@ -2641,6 +2650,108 @@ async function previaMigracao(pend) {
   $("modalOrc").classList.add("aberto");
 }
 
+
+
+// ---------- arrumar recorrentes: exatamente 1 parcela por mês (ou nenhuma se a fatura já tem a cobrança real) ----------
+function planoArrumar(C) {
+  if (!fat.base) return [];
+  const ultimo = OB.meses[OB.meses.length - 1].serial;
+  const recLinhas = OB.linhas.filter(L => L.tipo === "Recorrente" && ehCartao(L.meio));
+  const nomes = new Set(OB.linhas.filter(L => L.grupo === "Fixas – Cartão" || L.segs.length).map(L => normal(L.linha)));
+  const tol = v => Math.max(1, Math.abs(v) * 0.1);
+  const plano = [];
+  recLinhas.forEach(L => {
+    if (!L.segs.length) return; // nunca lançado pelo app: fica com o botão de lançar
+    const cobre = m => L.segs.filter(sg => m >= sg.ini && difMeses(sg.ini, m) < sg.n);
+    const ultimoValor = [...L.segs].sort((a, b) => b.index - a.index)[0].parcela;
+    const contas = new Set(L.segs.map(sg => normal(sg.conta)));
+    const desejado = [], atual = [];
+    let dobro = 0, faltam = 0, detalhes = [];
+    for (let m = C; m <= ultimo; m = addMes(m, 1)) {
+      const meus = cobre(m);
+      const valor = meus.length ? [...meus].sort((a, b) => b.index - a.index)[0].parcela : ultimoValor;
+      const doMes = fat.base.linhas.filter(l => l.mesImp === m && l.val > 0);
+      // linhas da fatura com cara de parcela do app (mesmo nome, cartão e valor); as que sobrarem além das parcelas do app são reais
+      const comoApp = doMes.filter(l => semParcela(l.desc) === normal(L.linha) && contas.has(normal(l.conta)) && meus.some(sg => Math.abs(sg.parcela - l.val) < 0.02));
+      const extrasMesmoNome = Math.max(0, comoApp.length - meus.length);
+      const reais = doMes.filter(l => !comoApp.includes(l) && ((L.rec && L.rec.casa(l)) || semParcela(l.desc) === normal(L.linha) ||
+        (!nomes.has(semParcela(l.desc)) && normal(l.cat) === normal(L.cat) && Math.abs(l.val - valor) <= tol(valor))));
+      const temReal = reais.length + extrasMesmoNome > 0;
+      const quer = temReal ? 0 : valor;
+      desejado.push({ m, v: quer });
+      atual.push({ m, n: meus.length });
+      if (meus.length > (quer ? 1 : 0)) { dobro += meus.length - (quer ? 1 : 0); detalhes.push(`${serialParaMes(m)}: ${meus.length + (temReal ? 1 : 0)}x (${temReal ? "fica só a cobrança real" : "fica 1"})`); }
+      else if (!meus.length && quer) { faltam++; detalhes.push(`${serialParaMes(m)}: faltando`); }
+    }
+    if (!dobro && !faltam) return;
+    // compras novas: meses seguidos com o mesmo valor viram uma compra parcelada
+    const runs = []; let cur = null;
+    desejado.forEach(d => {
+      if (d.v > 0 && cur && cur.v === d.v && difMeses(cur.ini, d.m) === cur.n) cur.n++;
+      else if (d.v > 0) { cur = { ini: d.m, n: 1, v: d.v }; runs.push(cur); }
+      else cur = null;
+    });
+    plano.push({ L, dobro, faltam, detalhes, runs, conta: [...L.segs].sort((a, b) => b.index - a.index)[0].conta });
+  });
+  return plano;
+}
+
+function previaArrumar(plano, C) {
+  $("moTitulo").textContent = "Arrumar recorrentes do cartão";
+  $("moCorpo").innerHTML = `<div style="font-size:.9rem">De ${serialParaMes(C)} em diante, cada recorrente fica com <b>uma</b> parcela por mês (nenhuma no mês em que a fatura já tem a cobrança real). As compras recorrentes que o app lançou para essas linhas são apagadas e relançadas assim:</div>
+    <div class="prevLista">${plano.map((p, i) => `<label style="display:flex;gap:8px;align-items:flex-start;padding:6px 0;border-bottom:1px solid #e3e7ec;font-weight:400;margin:0">
+      <input type="checkbox" data-i="${i}" checked style="width:auto;margin-top:3px">
+      <span><b>${p.L.linha.replace(/</g, "&lt;")}</b> · ${p.conta}<br>
+      <small>${p.detalhes.slice(0, 6).join(" · ")}${p.detalhes.length > 6 ? " · …" : ""}</small><br>
+      <small>Fica: ${p.runs.map(r => `${r.n}x ${brl(r.v)} (${serialParaMes(r.ini)}–${serialParaMes(addMes(r.ini, r.n - 1))})`).join(" + ") || "nenhuma parcela"}</small></span></label>`).join("")}</div>`;
+  $("moExcluir").style.display = "none";
+  $("moSalvar").disabled = false; $("moSalvar").textContent = "Arrumar";
+  $("moSalvar").onclick = async () => {
+    const escolhidos = [...document.querySelectorAll("#moCorpo input[type=checkbox]:checked")].map(cb => plano[+cb.dataset.i]);
+    if (!escolhidos.length) return fecharModalOrc();
+    const b = $("moSalvar"); b.disabled = true;
+    try {
+      const cols = await lerColunas(), k = idxCols(cols), iO = cols.findIndex(c => /o que comprei/i.test(c));
+      // 1) apaga (ou encurta) as compras recorrentes dessas linhas, lendo a tabela agora
+      b.textContent = "Apagando as repetidas…";
+      const agora = (await graph(urlTabela() + "/rows?$select=index,values")).value.map(r => ({ index: r.index, v: r.values[0] }));
+      const alvoDel = [], alvoShort = [];
+      escolhidos.forEach(p => agora.forEach(r => {
+        if (String(r.v[iO]).trim() !== MARCA_REC + p.L.linha || String(r.v[k.P]).trim() !== String(p.L.segs[0].pessoa)) return;
+        const n = Number(r.v[k.N]) || 1, ini = addMes(Math.round(r.v[k.D]), 1), fim = addMes(ini, n - 1);
+        if (fim < C) return;
+        if (ini >= C) alvoDel.push(r);
+        else alvoShort.push({ r, n2: difMeses(ini, C), parcela: Math.round((Number(r.v[k.V]) || 0) / n * 100) / 100 });
+      }));
+      for (const x of alvoShort) {
+        const nova = cols.map(() => null); nova[k.N] = x.n2; nova[k.V] = Math.round(x.parcela * x.n2 * 100) / 100;
+        await graph(`${urlTabela()}/rows/itemAt(index=${x.r.index})`, { method: "PATCH", body: JSON.stringify({ values: [nova] }) });
+      }
+      for (const r of alvoDel.sort((a, b) => b.index - a.index)) {
+        const url = `${urlTabela()}/rows/itemAt(index=${r.index})`;
+        const atualR = await graph(url); // confere se é a mesma linha antes de apagar
+        if (JSON.stringify(atualR.values[0]) !== JSON.stringify(r.v)) throw new Error("a planilha mudou durante a correção. Abra o Orçamento de novo.");
+        let resp = await graphBruto(url, { method: "DELETE" });
+        if (!resp.ok) resp = await graphBruto(url + "/range/delete", { method: "POST", body: JSON.stringify({ shift: "Up" }) });
+        if (!resp.ok) throw new Error("não consegui apagar uma linha da aba Lançar (" + resp.status + ")");
+      }
+      // 2) relança uma única vez
+      let n = 0; const total = escolhidos.reduce((a, p) => a + p.runs.length, 0);
+      for (const p of escolhidos) for (const r of p.runs) {
+        b.textContent = `Lançando ${++n} de ${total}…`;
+        const pessoa = String(p.L.segs[0].pessoa || pessoaLanc(p.L.pessoa, p.conta));
+        const mapa = { "data": addMes(r.ini, -1), "pessoa": pessoa, "categoria": p.L.cat, "descrição": p.L.linha, "descricao": p.L.linha,
+          "conta / cartão": p.conta, "valor total (r$)": Math.round(r.v * r.n * 100) / 100, "nº parcelas": r.n,
+          "o que comprei": MARCA_REC + p.L.linha, "lançado por": pessoa, "lancado por": pessoa };
+        await gravarSemDuplicar(cols.map(c => { const kk = c.toLowerCase(); return kk in mapa ? mapa[kk] : null; }), cols);
+      }
+      fecharModalOrc(); invalidarVisoes(); linhasTabela = null;
+      aviso(`✅ Recorrentes arrumados: ${alvoDel.length} compras repetidas apagadas, ${total} relançadas.`);
+      await abrirOrcamento(); carregarUltimos();
+    } catch (e) { b.disabled = false; b.textContent = "Arrumar"; aviso("Parei no meio: " + e.message + ". Abra o Orçamento de novo: o app recalcula o que falta.", "erro"); }
+  };
+  $("modalOrc").classList.add("aberto");
+}
 
 // ---------- duplicados: parcela recorrente do app + cobrança real no mesmo mês ----------
 function acharDuplicados() {
