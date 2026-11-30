@@ -2308,7 +2308,7 @@ async function carregarOrcCompleto() {
     const meusSegs = segs.filter(s => normal(s.linha) === normal(linha) && (s.pessoa === String(L[4]).trim() || !cfg.pessoas.includes(String(L[4]).trim())));
     const rf = recsFat.find(r => normal(r.linha) === normal(linha) && r.cartao);
     if (!meio) meio = meusSegs.length ? meusSegs[meusSegs.length - 1].conta : rf ? rf.cartao : (grupo === "Fixas – Cartão" ? (LISTAS.contas.find(c => /essential/i.test(c[0]))?.[0] || "") : "");
-    OB.linhas.push({ row: i, tipo0: String(L[0]).trim(), grupo, linha, cat: String(L[3]).trim(), pessoa: String(L[4]).trim(), tipo, meio, segs: meusSegs });
+    OB.linhas.push({ row: i, tipo0: String(L[0]).trim(), grupo, linha, cat: String(L[3]).trim(), pessoa: String(L[4]).trim(), tipo, meio, segs: meusSegs, rec: rf || null });
   }
   // Config: último mês realizado (B14)
   try { OB.fech = (await graph(`${urlAba("Config")}/range(address='A14:B14')?$select=values`)).values[0]; } catch { OB.fech = null; }
@@ -2318,7 +2318,16 @@ function valorLinhaMes(L, serial) {
   const m = OB.meses.find(x => x.serial === serial); if (!m) return 0;
   const orc = Number(OB.v[L.row][m.col]) || 0;
   const lanc = L.segs.filter(s => serial >= s.ini && difMeses(s.ini, serial) < s.n).reduce((a, s) => a + s.parcela, 0);
-  return Math.round((orc + lanc) * 100) / 100;
+  return Math.round((orc + lanc + cobradoReal(L, serial)) * 100) / 100;
+}
+// cobranças reais na fatura do mês (ex.: SMS lançado), sem contar as parcelas recorrentes que o app lançou
+function cobradoReal(L, serial) {
+  if (!L.rec || !fat.base) return 0;
+  const ativos = L.segs.filter(sg => serial >= sg.ini && difMeses(sg.ini, serial) < sg.n);
+  const ehDoApp = l => semParcela(l.desc) === normal(L.linha) &&
+    ativos.some(sg => normal(sg.conta) === normal(l.conta) && Math.abs(sg.parcela - l.val) < 0.02);
+  return fat.base.linhas.filter(l => l.mesImp === serial && L.rec.casa(l) && !ehDoApp(l))
+    .reduce((a, l) => a + l.val, 0);
 }
 
 async function abrirOrcamento() {
@@ -2391,7 +2400,7 @@ function desenharOrcamento() {
       const el = document.createElement("div"); el.className = "oitem" + (val === 0 ? " zerada" : "");
       el.innerHTML = `<div class="info"><div class="desc"></div><div class="sub"></div></div><div class="val"></div>`;
       el.querySelector(".desc").textContent = L.linha;
-      const lancado = L.tipo === "Recorrente" && ehCartao(L.meio) && L.segs.length;
+      const lancado = L.tipo === "Recorrente" && ehCartao(L.meio) && (L.segs.length || cobradoReal(L, C) > 0);
       el.querySelector(".sub").innerHTML = `<span class="badge ${L.tipo === "Recorrente" ? "rec" : "orc"}">${L.tipo}${lancado ? " · lançado" : ""}</span>`;
       el.querySelector(".sub").append([L.meio, L.cat, L.pessoa].filter(Boolean).join(" · "));
       el.querySelector(".val").textContent = brl(val);
@@ -2478,8 +2487,10 @@ function planejar(L, op) {
     : `Orçamento: ${brl(op.valor)} por mês de ${serialParaMes(C)} até ${serialParaMes(ate)}`, tipo: "orc", valores: novosOrc });
   // 3) lançar parcelado no cartão
   if (recCartao && op.valor > 0) {
-    const n = difMeses(C, ate) + 1;
-    passos.push({ txt: `Lançar no ${op.meio}: ${n}x de ${brl(op.valor)} (${serialParaMes(C)}–${serialParaMes(ate)})`, tipo: "seg", ini: C, n, valor: op.valor, meio: op.meio });
+    // se a fatura da competência já tem a cobrança real, começa no mês seguinte
+    const ini = L && cobradoReal(L, C) > 0 ? addMes(C, 1) : C;
+    const n = difMeses(ini, ate) + 1;
+    if (n > 0) passos.push({ txt: `Lançar no ${op.meio}: ${n}x de ${brl(op.valor)} (${serialParaMes(ini)}–${serialParaMes(ate)})${ini !== C ? ` · ${serialParaMes(C)} já foi cobrado` : ""}`, tipo: "seg", ini, n, valor: op.valor, meio: op.meio });
   }
   // 4) tipo e meio (colunas AH/AI)
   if (!op.excluir) passos.push({ txt: `Marcar como ${op.tipo}${op.meio ? " · " + op.meio : ""}`, tipo: "meta" });
