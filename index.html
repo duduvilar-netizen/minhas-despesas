@@ -1475,7 +1475,65 @@ async function carregarBaseFaturas() {
     desc: String(r[4]), cat: String(r[5]).trim(), val: num(r[6]), mesImp: typeof r[11] === "number" ? Math.round(r[11]) : r[11],
     tipo: String(r[7]).trim(), origem: String(r[8]).trim(), grupo: String(r[9]).trim(), natureza: String(r[10]).trim()
   }));
-  fat.base = { itens, listaMeses, linhas };
+  fat.base = { itens, listaMeses, linhas, recorrentes: [] };
+  try { await carregarRecorrentesCartao(); } catch (e) { fat.base.erroRec = e.message; }
+}
+
+// ----- Recorrentes de cartão (Orçamento → "Fixas – Cartão") -----
+// Cada linha vira um "previsto" na fatura do mês, até a cobrança real ser lançada.
+// A cobrança real é reconhecida pelas chaves da tblRecorrentes (aba Config), como a planilha faz.
+function chaveParaRegex(ch) {
+  const esc = String(ch).trim().replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".");
+  return new RegExp("^" + esc + "$", "i");
+}
+async function carregarRecorrentesCartao() {
+  const [orcV, recV] = await Promise.all([
+    lerIntervaloSemSessao("Orçamento", "A1:AC120"),
+    graph(`${baseWorkbook()}/tables/tblRecorrentes/range?$select=values`).then(r => r.values).catch(() => [])
+  ]);
+  const iCab = orcV.findIndex(l => String(l[0]).trim() === "Tipo" && String(l[2]).trim() === "Linha");
+  if (iCab < 0) return;
+  const cols = []; orcV[iCab].forEach((x, c) => { if (c >= 5 && typeof x === "number") cols.push({ c, serial: Math.round(x) }); });
+  // chaves por linha do orçamento
+  const cab = (recV[0] || []).map(normal);
+  const iCh = cab.findIndex(x => x.startsWith("chave")), iCat = cab.findIndex(x => x.startsWith("categoria")), iLin = cab.findIndex(x => x.startsWith("linha"));
+  const chaves = {};
+  recV.slice(1).forEach(r => { if (iLin >= 0 && r[iLin]) (chaves[normal(r[iLin])] ||= []).push({ re: chaveParaRegex(r[iCh]), cat: String(r[iCat] || "").trim() }); });
+  const contasCartao = LISTAS.contas.filter(c => c[1] === "Cartão").map(c => c[0]);
+  const padrao = contasCartao.find(c => /essential/i.test(c)) || contasCartao[0] || "THE ESSENTIAL";
+  const recs = [];
+  for (let i = iCab + 1; i < orcV.length; i++) {
+    if (normal(orcV[i][1]) !== normal("Fixas – Cartão")) continue;
+    const linha = String(orcV[i][2]).trim(), cat = String(orcV[i][3]).trim(), pessoa = String(orcV[i][4]).trim();
+    const ks = chaves[normal(linha)] || [];
+    const casa = l => ks.some(k => k.re.test(String(l.desc).trim()) && (!k.cat || normal(k.cat) === normal(l.cat)));
+    // cartão: o da cobrança real mais recente dessa linha; se não houver, o padrão
+    const reais = fat.base.linhas.filter(casa).sort((a, b) => (b.mesImp || 0) - (a.mesImp || 0));
+    const cartao = reais.length && contasCartao.includes(reais[0].conta) ? reais[0].conta : padrao;
+    const porMes = {}; cols.forEach(({ c, serial }) => { porMes[serial] = Number(orcV[i][c]) || 0; });
+    recs.push({ linha, cat, pessoa, cartao, porMes, casa });
+  }
+  fat.base.recorrentes = recs;
+  // meses: garante a lista até o último mês do Orçamento (ex.: dez/27)
+  const ja = new Set(fat.base.listaMeses.map(m => typeof m.data === "number" ? Math.round(m.data) : m.data));
+  cols.forEach(({ serial }) => { if (!ja.has(serial)) fat.base.listaMeses.push({ txt: serialParaMes(serial), data: serial }); });
+  const todos = fat.base.listaMeses.filter(m => typeof m.data !== "number");
+  const datas = fat.base.listaMeses.filter(m => typeof m.data === "number").sort((a, b) => a.data - b.data);
+  fat.base.listaMeses = [...todos, ...datas];
+}
+// previstos do mês selecionado (só do mês atual em diante; desconta o que já foi cobrado)
+function previstosDoMes() {
+  if (!fat.base || !fat.base.recorrentes || fat.mes === "Todos") return [];
+  const m = fat.base.listaMeses.find(x => x.txt === fat.mes); if (!m || typeof m.data !== "number") return [];
+  const alvo = Math.round(m.data), d = new Date();
+  const inicioMesAtual = Math.round((Date.UTC(d.getFullYear(), d.getMonth(), 1) - Date.UTC(1899, 11, 30)) / 86400000);
+  if (alvo < inicioMesAtual) return [];
+  const doMes = fat.base.linhas.filter(l => l.mesImp === alvo);
+  return fat.base.recorrentes.map(r => {
+    const orcado = r.porMes[alvo] || 0;
+    const cobrado = doMes.filter(r.casa).reduce((a, l) => a + l.val, 0);
+    return { ...r, orcado, cobrado, falta: Math.max(0, Math.round((orcado - cobrado) * 100) / 100) };
+  }).filter(x => x.falta > 0.004);
 }
 function linhasDoMes() {
   const m = fat.base.listaMeses.find(x => x.txt === fat.mes);
@@ -1502,14 +1560,16 @@ async function carregarFaturas() {
 }
 
 function carregarResumoFatura() {
-  const ls = linhasDoMes(), pessoas = cfg.pessoas.slice(0, 2);
+  const ls = linhasDoMes(), pessoas = cfg.pessoas.slice(0, 2), prevs = previstosDoMes();
   const itens = fat.base.itens.map(it => {
     const doItem = ls.filter(l => pertence(l, it));
-    const soma = p => doItem.filter(l => l.pessoa === p).reduce((a, l) => a + l.val, 0);
+    const pv = it.campo === "conta" ? prevs.filter(x => x.cartao === it.nome) : [];
+    const soma = p => doItem.filter(l => l.pessoa === p).reduce((a, l) => a + l.val, 0) + pv.filter(x => x.pessoa === p).reduce((a, x) => a + x.falta, 0);
     const p1 = soma(pessoas[0]), p2 = soma(pessoas[1]);
-    return { nome: it.nome, p1, p2, tot: p1 + p2, n: doItem.length };
+    const prev = pv.reduce((a, x) => a + x.falta, 0);
+    return { nome: it.nome, p1, p2, tot: p1 + p2, n: doItem.length, prev, real: p1 + p2 - prev };
   });
-  const total = itens.reduce((a, i) => ({ p1: a.p1 + i.p1, p2: a.p2 + i.p2, tot: a.tot + i.tot, n: a.n + i.n }), { p1: 0, p2: 0, tot: 0, n: 0 });
+  const total = itens.reduce((a, i) => ({ p1: a.p1 + i.p1, p2: a.p2 + i.p2, tot: a.tot + i.tot, n: a.n + i.n, prev: a.prev + i.prev }), { p1: 0, p2: 0, tot: 0, n: 0, prev: 0 });
   fat.resumo = { pessoas, itens, total };
   desenharResumoFatura();
 }
@@ -1519,8 +1579,10 @@ function desenharResumoFatura() {
   const c = document.createElement("div"); c.className = "card";
   const titulo = fat.mes === "Todos" ? "Todos os meses" : "Fatura de " + fat.mes;
   c.innerHTML = `<h2>${titulo}</h2><div style="font-size:1.6rem;font-weight:800;margin:6px 0 2px">${brl0(total.tot)}</div>
-    <div style="font-size:.85rem;color:#666">${pessoas[0]}: ${brl0(total.p1)} · ${pessoas[1]}: ${brl0(total.p2)}</div>`;
+    <div style="font-size:.85rem;color:#666">${pessoas[0]}: ${brl0(total.p1)} · ${pessoas[1]}: ${brl0(total.p2)}</div>
+    ${total.prev > 0.004 ? `<div class="nota" style="background:#eef3f8;color:#334">Lançado ${brl0(total.tot - total.prev)} + previsto ${brl0(total.prev)} (recorrentes do Orçamento ainda não cobrados)</div>` : ""}`;
   alvo.appendChild(c);
+  if (fat.base.erroRec) { const n = document.createElement("div"); n.className = "nota"; n.textContent = "Não consegui ler os recorrentes do Orçamento: " + fat.base.erroRec; c.appendChild(n); }
   const c2 = document.createElement("div"); c2.className = "card";
   const visiveis = itens.filter(i => Math.abs(i.tot) > 0.004);
   const max = Math.max(...visiveis.map(i => i.tot), 1);
@@ -1531,7 +1593,7 @@ function desenharResumoFatura() {
     el.innerHTML = `<div class="ic${pix ? " pix" : ""}"></div><div class="info"><div class="nome"></div>
       <div class="sub"></div><div class="barra"><i style="width:${Math.max(0, it.tot) / max * 100}%"></i></div></div><div class="tot"></div>`;
     el.querySelector(".nome").textContent = it.nome;
-    el.querySelector(".sub").textContent = [it.p1 ? `${pessoas[0]} ${brl0(it.p1)}` : "", it.p2 ? `${pessoas[1]} ${brl0(it.p2)}` : "", `${it.n} lanç.`].filter(Boolean).join(" · ");
+    el.querySelector(".sub").textContent = [it.p1 ? `${pessoas[0]} ${brl0(it.p1)}` : "", it.p2 ? `${pessoas[1]} ${brl0(it.p2)}` : "", `${it.n} lanç.`, it.prev > 0.004 ? `previsto ${brl0(it.prev)}` : ""].filter(Boolean).join(" · ");
     el.querySelector(".tot").textContent = brl0(it.tot);
     el.onclick = () => abrirCartao(it.nome);
     c2.appendChild(el);
@@ -1545,6 +1607,8 @@ function abrirCartao(nome) {
   const it = fat.base.itens.find(i => i.nome === nome) || { nome, campo: "conta" };
   const doCartao = linhasDoMes().filter(l => pertence(l, it)).sort((a, b) => (b.mesImp || 0) - (a.mesImp || 0));
   const lanc = doCartao.map(l => ({ mes: serialParaMes(l.mesImp), desc: l.desc, pes: l.pessoa, cat: l.cat, val: l.val, bruto: l }));
+  if (it.campo === "conta") previstosDoMes().filter(x => x.cartao === nome).forEach(x =>
+    lanc.push({ mes: fat.mes, desc: x.linha, pes: x.pessoa, cat: x.cat, val: x.falta, previsto: x }));
   const porCat = {};
   lanc.forEach(l => { const c = l.cat || "(sem categoria)"; porCat[c] ||= { cat: c, val: 0, n: 0 }; porCat[c].val += l.val; porCat[c].n++; });
   const cats = Object.values(porCat).sort((a, b) => b.val - a.val);
@@ -1597,10 +1661,11 @@ function desenharCartao(filtro) {
     const el = document.createElement("div"); el.className = "item";
     el.innerHTML = '<div class="info"><div class="desc"></div><div class="sub"></div></div><div class="val"></div>';
     el.querySelector(".desc").textContent = x.desc;
-    el.querySelector(".sub").textContent = [x.mes, x.pes, filtro ? "" : x.cat].filter(Boolean).join(" · ");
+    el.querySelector(".sub").textContent = [x.previsto ? "🕒 previsto (Orçamento)" : x.mes, x.pes, filtro ? "" : x.cat].filter(Boolean).join(" · ");
     el.querySelector(".val").textContent = brl0(x.val);
+    if (x.previsto) { el.style.opacity = ".75"; el.querySelector(".desc").style.fontStyle = "italic"; }
     el.classList.add("clic");
-    el.onclick = () => detalheDaFatura(x);
+    el.onclick = () => x.previsto ? detalhePrevisto(x) : detalheDaFatura(x);
     c3.appendChild(el);
   });
   alvo.appendChild(c3);
@@ -1776,6 +1841,20 @@ async function buscarOrigem(l) {
   const v = tblLancCache.slice(1).find(x => normal(x[iDe]) === normal(l.desc) && String(x[iCo]).trim() === l.conta &&
     Math.abs(Number(x[iV]) - l.val) < 0.011 && (typeof l.comp !== "number" || Math.round(x[iC]) === l.comp));
   return v ? { oque: "", geral: iG >= 0 ? v[iG] : "" } : null;
+}
+
+function detalhePrevisto(x) {
+  const p = x.previsto; detAtual = null;
+  abrirDetalhe({
+    titulo: p.linha, valor: p.falta, receita: false,
+    tags: ["Previsto", p.cat, p.cartao],
+    campos: [
+      ["O que é", "Gasto recorrente do Orçamento que ainda não apareceu como cobrança lançada"],
+      ["Mês da fatura", fat.mes], ["Cartão", p.cartao], ["Pessoa", p.pessoa], ["Categoria", p.cat],
+      ["Orçado no mês", brl(p.orcado)], ["Já cobrado (lançado)", brl(p.cobrado)], ["Falta cobrar (previsto)", brl(p.falta)]
+    ],
+    podeExcluir: false
+  });
 }
 
 async function detalheDaFatura(x) {
