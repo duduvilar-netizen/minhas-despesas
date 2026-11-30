@@ -65,12 +65,23 @@
   .item .del { width:40px; height:40px; margin:0; padding:0; border-radius:50%; background:#fdecea; color:var(--erro); font-size:1.1rem; flex:none; }
   .vazio { color:#666; font-size:.9rem; padding:8px 0; }
   /* janela de confirmação */
-  #modal, #modalDet { position:fixed; inset:0; background:rgba(0,0,0,.45); display:none; align-items:flex-end; justify-content:center; z-index:20; }
-  #modal.aberto, #modalDet.aberto { display:flex; }
-  #modal .caixa, #modalDet .caixa { max-height:88vh; overflow-y:auto; background:#fff; width:100%; max-width:560px; border-radius:16px 16px 0 0; padding:20px 16px calc(16px + env(safe-area-inset-bottom)); }
-  #modal h3, #modalDet h3 { margin:0 0 8px; font-size:1.05rem; }
+  #modal, #modalDet, #modalOrc { position:fixed; inset:0; background:rgba(0,0,0,.45); display:none; align-items:flex-end; justify-content:center; z-index:20; }
+  #modal.aberto, #modalDet.aberto, #modalOrc.aberto { display:flex; }
+  #modal .caixa, #modalDet .caixa, #modalOrc .caixa { max-height:88vh; overflow-y:auto; background:#fff; width:100%; max-width:560px; border-radius:16px 16px 0 0; padding:20px 16px calc(16px + env(safe-area-inset-bottom)); }
+  #modal h3, #modalDet h3, #modalOrc h3 { margin:0 0 8px; font-size:1.05rem; }
   #modal .resumo { background:var(--fundo); border-radius:8px; padding:12px; font-size:.9rem; line-height:1.4; }
-  #modal .botoes, #modalDet .botoes { display:flex; gap:10px; } #modal .botoes button, #modalDet .botoes button { flex:1; }
+  #modal .botoes, #modalDet .botoes, #modalOrc .botoes { display:flex; gap:10px; } #modal .botoes button, #modalDet .botoes button, #modalOrc .botoes button { flex:1; }
+  #modalOrc { z-index:22; }
+  .ogrupo h2 { font-size:.95rem; color:#444; margin-bottom:2px; }
+  .oitem { display:flex; align-items:center; gap:10px; padding:10px 0; border-bottom:1px solid #eee; cursor:pointer; }
+  .oitem:last-child { border-bottom:0; } .oitem:active { background:#f3f6f9; }
+  .oitem .info { flex:1; min-width:0; } .oitem .desc { font-weight:600; } .oitem .sub { font-size:.76rem; color:#666; }
+  .oitem .val { font-weight:700; white-space:nowrap; }
+  .badge { display:inline-block; font-size:.68rem; font-weight:700; border-radius:4px; padding:1px 6px; margin-right:4px; }
+  .badge.rec { background:#e8f1fb; color:var(--cor); } .badge.orc { background:#fff4e0; color:#a15c00; } .badge.zero { background:#eee; color:#888; }
+  .oitem.zerada { opacity:.5; }
+  .prevLista { max-height:40vh; overflow-y:auto; font-size:.85rem; background:var(--fundo); border-radius:8px; padding:6px 10px; margin:8px 0; }
+  .prevLista div { display:flex; justify-content:space-between; gap:8px; padding:4px 0; border-bottom:1px solid #e3e7ec; }
   #modalDet { z-index:21; }
   .det-valor { font-size:1.7rem; font-weight:800; margin:2px 0 4px; } .det-valor.rec { color:var(--ok); }
   .det-tags { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:12px; }
@@ -171,7 +182,7 @@
   .cartao .sub { font-size:.78rem; color:#666; } .cartao .tot { font-weight:700; white-space:nowrap; }
   .barra { height:6px; background:#eef1f5; border-radius:3px; margin-top:4px; overflow:hidden; } .barra i { display:block; height:100%; background:var(--cor); }
   .voltar { width:auto; margin:0 0 10px; padding:8px 12px; background:#e9edf2; color:#333; font-size:.9rem; }
-  @media (min-width:600px) { #modal, #modalDet { align-items:center; } #modal .caixa, #modalDet .caixa { border-radius:16px; } }
+  @media (min-width:600px) { #modal, #modalDet, #modalOrc { align-items:center; } #modal .caixa, #modalDet .caixa, #modalOrc .caixa { border-radius:16px; } }
   @media (max-width:430px) {
     main { padding:12px; }
     .card { padding:14px; border-radius:10px; }
@@ -292,6 +303,16 @@
     <div id="adConteudo"><div class="card carregando">Entre na conta para ver.</div></div>
   </section>
 
+  <section class="vista" id="vOrc">
+    <div class="card">
+      <label style="margin-top:0">Alterações valem a partir da competência</label>
+      <select id="orcDesde"></select>
+      <small>Meses anteriores não são alterados.</small>
+      <div class="info-auto" style="display:block;margin-top:10px" id="orcFech"></div>
+    </div>
+    <div id="orcConteudo"><div class="card carregando">Entre na conta para ver.</div></div>
+  </section>
+
   <section class="vista" id="vImp">
     <div class="card">
       <label for="impTexto" style="margin-top:0">Cole aqui a lista de lançamentos</label>
@@ -333,6 +354,7 @@
   <button type="button" data-v="vFat"><span>💳</span>Faturas dos cartões</button>
   <button type="button" data-v="vAluRec"><span>🏢</span>Aluguel SP – receitas</button>
   <button type="button" data-v="vAluDesp"><span>🏠</span>Moradia Recife – despesas</button>
+  <button type="button" data-v="vOrc"><span>🗂️</span>Orçamento</button>
   <button type="button" data-v="vImp"><span>📥</span>Importar lançamentos</button>
   <button type="button" data-v="cfg"><span>⚙️</span>Configurações</button>
 </nav>
@@ -343,6 +365,18 @@
     <div class="botoes" style="margin-top:14px">
       <button type="button" class="perigo" id="btnDetExcluir" style="display:none">🗑 Excluir</button>
       <button type="button" class="sec" id="btnDetFechar">Fechar</button>
+    </div>
+  </div>
+</div>
+
+<div id="modalOrc" role="dialog" aria-modal="true">
+  <div class="caixa">
+    <h3 id="moTitulo"></h3>
+    <div id="moCorpo"></div>
+    <div class="botoes" style="margin-top:14px;flex-wrap:wrap">
+      <button type="button" class="perigo" id="moExcluir" style="display:none">Excluir a partir de…</button>
+      <button type="button" class="sec" id="moCancelar">Cancelar</button>
+      <button type="button" id="moSalvar">Salvar</button>
     </div>
   </div>
 </div>
@@ -1047,7 +1081,14 @@ $("btnLerSms").onclick = () => {
   if (r.preAut) $("oque").value = "Pré-autorização";
   atualizarParcelas(); mostrarContaAuto();
   const quemTxt = r.titular ? ` (titular: ${r.titular})` : "";
-  if (!r.loja) aviso(`Peguei valor e data, mas não identifiquei a loja. Confira a descrição.`);
+  const avisarRec = () => {
+    const ehRec = r.loja ? avisoRecorrente(r.loja) : "";
+    if (ehRec) aviso(`⚠️ "${r.loja}" parece ser o recorrente "${ehRec}", que já está no Orçamento/lançado. Não precisa lançar de novo.`, "erro");
+    return !!ehRec;
+  };
+  if (!fat.base && conta) carregarBaseFaturas().then(avisarRec).catch(() => {});
+  if (avisarRec()) { /* aviso já mostrado */ }
+  else if (!r.loja) aviso(`Peguei valor e data, mas não identifiquei a loja. Confira a descrição.`);
   else if ($("conta").value || forma() !== "Cartão") aviso(`SMS lido${quemTxt}. Escolha a categoria e salve.`);
   else aviso(`SMS lido${quemTxt}. Escolha qual cartão é o ${r.cartao || "cartão"}${r.final ? " final " + r.final : ""} — vou lembrar nas próximas vezes.`);
 };
@@ -1072,12 +1113,13 @@ function abrirAba(id) {
   document.querySelectorAll(".vista").forEach(v => v.classList.toggle("ativa", v.id === id));
   document.querySelectorAll("#menu button").forEach(b => b.classList.toggle("ativa", b.dataset.v === id));
   $("cfgBox").style.display = id === "vLancar" ? "" : "none";
-  const t = { vLancar: null, vPrev: "📈 Previsão", vFat: "💳 Faturas", vImp: "📥 Importar", vAluRec: "🏢 Aluguel SP", vAluDesp: "🏠 Moradia Recife" }[id];
+  const t = { vLancar: null, vPrev: "📈 Previsão", vFat: "💳 Faturas", vImp: "📥 Importar", vAluRec: "🏢 Aluguel SP", vAluDesp: "🏠 Moradia Recife", vOrc: "🗂️ Orçamento" }[id];
   if (t) { $("titulo").textContent = t; $("topo").className = ""; } else atualizarTipo();
   window.scrollTo(0, 0);
   if (!conta) return;
   if (id === "vPrev" && !prev.carregado) carregarPrevisao();
   if (id === "vFat" && !fat.carregado) carregarFaturas();
+  if (id === "vOrc") abrirOrcamento();
   if (id === "vAluRec") abrirTelaOrc("rec");
   if (id === "vAluDesp") abrirTelaOrc("desp");
 }
@@ -2209,6 +2251,384 @@ async function salvarTelaOrc() {
     aviso(`Salvei ${ok} de ${escritas.length} valores. Erro: ${e.message}`, "erro");
     btn.disabled = false; btn.textContent = `Salvar valores reais de ${orc.mes}`;
   }
+}
+
+
+// ===================================================================
+// TELA DE ORÇAMENTO
+// - Tipo e meio de pagamento ficam nas colunas AH e AI da aba Orçamento.
+// - "Recorrente" no cartão: vira compra parcelada na aba Lançar (marcada
+//   "Recorrente: <linha>") e o valor no Orçamento é zerado da competência em diante.
+// - "Orçamento": o valor fica no Orçamento (a planilha considera real × orçado).
+// - Tudo vale da competência escolhida em diante; meses anteriores não mudam.
+// ===================================================================
+const COL_TIPO = 33, COL_MEIO = 34;                // AH, AI
+const MARCA_REC = "Recorrente: ";
+const OB = { v: null, fm: null, iCab: -1, meses: [], linhas: [], fech: null, desde: null };
+
+function serialDoMesTxt(txt) { const m = OB.meses.find(x => x.txt === txt); return m ? m.serial : null; }
+function addMes(serial, n) {
+  const d = new Date(Date.UTC(1899, 11, 30) + serial * 86400000);
+  return Math.round((Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + n, 1) - Date.UTC(1899, 11, 30)) / 86400000);
+}
+function difMeses(a, b) { // b - a em meses
+  const da = new Date(Date.UTC(1899, 11, 30) + a * 86400000), db = new Date(Date.UTC(1899, 11, 30) + b * 86400000);
+  return (db.getUTCFullYear() - da.getUTCFullYear()) * 12 + db.getUTCMonth() - da.getUTCMonth();
+}
+const ehCartao = meio => LISTAS.contas.some(c => c[0] === meio && c[1] === "Cartão");
+const pessoaLanc = (pessoa, meio) => cfg.pessoas.includes(pessoa) ? pessoa : ((LISTAS.contas.find(c => c[0] === meio) || [])[2] || cfg.pessoas[0]);
+const TIPOS_LINHA = ["Receita", "Despesa", "Investimento", "Transferência"];
+
+async function carregarOrcCompleto() {
+  const r = await graph(`${urlAba("Orçamento")}/range(address='A1:AI430')?$select=values,formulas`);
+  OB.v = r.values; OB.fm = r.formulas;
+  OB.iCab = OB.v.findIndex(l => String(l[0]).trim() === "Tipo" && String(l[2]).trim() === "Linha");
+  if (OB.iCab < 0) throw new Error("não encontrei o cabeçalho da aba Orçamento.");
+  OB.meses = [];
+  OB.v[OB.iCab].forEach((x, c) => { if (c >= 5 && c <= 28 && typeof x === "number") OB.meses.push({ txt: serialParaMes(x), serial: Math.round(x), col: c }); });
+  // segmentos recorrentes já lançados na aba Lançar
+  if (!linhasTabela) linhasTabela = (await graph(urlTabela() + "/rows?$select=index,values")).value.map(r => ({ index: r.index, v: r.values[0] }));
+  const cols = await lerColunas(), k = idxCols(cols), iO = cols.findIndex(c => /o que comprei/i.test(c));
+  const segs = linhasTabela.filter(r => iO >= 0 && String(r.v[iO]).startsWith(MARCA_REC)).map(r => {
+    const n = Number(r.v[k.N]) || 1, total = Number(r.v[k.V]) || 0;
+    const ini = addMes(Math.round(r.v[k.D]), 1); // cartão: 1ª parcela na fatura do mês seguinte
+    return { index: r.index, v: r.v, linha: String(r.v[iO]).slice(MARCA_REC.length).trim(), conta: String(r.v[k.Co]).trim(),
+             pessoa: String(r.v[k.P]).trim(), ini, n, parcela: Math.round(total / n * 100) / 100 };
+  });
+  // cartão real de cada recorrente (pelo histórico da fatura)
+  if (!fat.base) { try { await carregarBaseFaturas(); } catch {} }
+  const recsFat = (fat.base && fat.base.recorrentes) || [];
+  OB.linhas = [];
+  for (let i = OB.iCab + 1; i < OB.v.length; i++) {
+    const L = OB.v[i];
+    if (!TIPOS_LINHA.includes(String(L[0]).trim()) || !String(L[2]).trim()) continue;
+    const grupo = String(L[1]).trim(), linha = String(L[2]).trim();
+    let tipo = String(L[COL_TIPO] || "").trim(), meio = String(L[COL_MEIO] || "").trim();
+    if (!tipo) tipo = grupo === "Fixas – Cartão" ? "Recorrente" : (grupo === "Variáveis" || grupo === "Fixas – Recorrentes") ? "Orçamento" : (String(L[0]).trim() === "Despesa" ? "Recorrente" : "Orçamento");
+    const meusSegs = segs.filter(s => normal(s.linha) === normal(linha) && (s.pessoa === String(L[4]).trim() || !cfg.pessoas.includes(String(L[4]).trim())));
+    const rf = recsFat.find(r => normal(r.linha) === normal(linha) && r.cartao);
+    if (!meio) meio = meusSegs.length ? meusSegs[meusSegs.length - 1].conta : rf ? rf.cartao : (grupo === "Fixas – Cartão" ? (LISTAS.contas.find(c => /essential/i.test(c[0]))?.[0] || "") : "");
+    OB.linhas.push({ row: i, tipo0: String(L[0]).trim(), grupo, linha, cat: String(L[3]).trim(), pessoa: String(L[4]).trim(), tipo, meio, segs: meusSegs });
+  }
+  // Config: último mês realizado (B14)
+  try { OB.fech = (await graph(`${urlAba("Config")}/range(address='A14:B14')?$select=values`)).values[0]; } catch { OB.fech = null; }
+}
+// valor de uma linha num mês: recorrente de cartão = parcelas lançadas; senão = Orçamento
+function valorLinhaMes(L, serial) {
+  const m = OB.meses.find(x => x.serial === serial); if (!m) return 0;
+  const orc = Number(OB.v[L.row][m.col]) || 0;
+  const lanc = L.segs.filter(s => serial >= s.ini && difMeses(s.ini, serial) < s.n).reduce((a, s) => a + s.parcela, 0);
+  return Math.round((orc + lanc) * 100) / 100;
+}
+
+async function abrirOrcamento() {
+  const alvo = $("orcConteudo");
+  if (!conta) { alvo.innerHTML = '<div class="card carregando">Entre na conta para ver.</div>'; return; }
+  alvo.innerHTML = '<div class="card carregando">Lendo o Orçamento…</div>';
+  try {
+    await carregarOrcCompleto();
+    const sel = $("orcDesde"), atual = OB.desde;
+    sel.innerHTML = ""; OB.meses.forEach(m => sel.add(new Option(m.txt, m.serial)));
+    const d = new Date(); const prox = addMes(Math.round((Date.UTC(d.getFullYear(), d.getMonth(), 1) - Date.UTC(1899, 11, 30)) / 86400000), 1);
+    OB.desde = atual && OB.meses.some(m => m.serial === atual) ? atual : (OB.meses.some(m => m.serial === prox) ? prox : OB.meses[0].serial);
+    sel.value = OB.desde; sel.onchange = () => { OB.desde = Number(sel.value); desenharOrcamento(); };
+    desenharOrcamento();
+  } catch (e) { erroNoCard(alvo, e); }
+}
+
+function desenharOrcamento() {
+  const alvo = $("orcConteudo"); alvo.innerHTML = "";
+  const C = OB.desde, mTxt = serialParaMes(C);
+  // fechar mês
+  const fBox = $("orcFech");
+  if (OB.fech && typeof OB.fech[1] === "number") {
+    const ult = Math.round(OB.fech[1]), prox = addMes(ult, 1);
+    fBox.innerHTML = `🔒 Último mês fechado: <b>${serialParaMes(ult)}</b> <button type="button" class="sec" id="btnFechar" style="width:auto;margin:6px 0 0;padding:6px 10px">Fechar ${serialParaMes(prox)}</button>`;
+    $("btnFechar").onclick = () => fecharMes(prox);
+  } else fBox.textContent = "Não encontrei o campo 'Último mês realizado' (Config!B14).";
+
+  // recorrentes de cartão ainda no orçamento (a partir de C)
+  const pend = OB.linhas.filter(L => L.tipo === "Recorrente" && ehCartao(L.meio) && OB.meses.some(m => m.serial >= C && (Number(OB.v[L.row][m.col]) || 0) > 0));
+  if (pend.length) {
+    const c = document.createElement("div"); c.className = "card novidades";
+    c.innerHTML = `<h2>🔁 ${pend.length} recorrente${pend.length > 1 ? "s" : ""} de cartão ainda só no orçamento</h2>
+      <div class="porPessoa">Lance no cartão como compra parcelada a partir de ${mTxt}. Os meses que já têm cobrança real lançada são pulados.</div>
+      <button type="button" id="btnMigrar">Lançar no cartão a partir de ${mTxt}</button>`;
+    alvo.appendChild(c);
+    $("btnMigrar").onclick = () => previaMigracao(pend);
+  }
+
+  const fr = OB.linhas.filter(L => L.grupo === "Fixas – Recorrentes");
+  if (fr.length) {
+    const c = document.createElement("div"); c.className = "card novidades";
+    c.innerHTML = `<h2>🛒 ${fr.map(L => L.linha).join(" e ")} como orçamento</h2>
+      <div class="porPessoa">Hoje estão em "Fixas – Recorrentes" e a planilha joga o valor inteiro na fatura prevista. Movendo para "Variáveis", passam a contar como orçamento: o que for lançado é real, e só o que faltar gastar fica como previsto.</div>
+      <button type="button" id="btnMoverVar">Mover para Variáveis</button>`;
+    alvo.appendChild(c);
+    $("btnMoverVar").onclick = async () => {
+      if (!confirm(`Mover ${fr.map(L => L.linha).join(" e ")} para o grupo Variáveis?`)) return;
+      try {
+        for (const L of fr) {
+          await graph(`${urlAba("Orçamento")}/range(address='B${L.row + 1}')`, { method: "PATCH", body: JSON.stringify({ values: [["Variáveis"]] }) });
+          await graph(`${urlAba("Orçamento")}/range(address='AH${L.row + 1}:AI${L.row + 1}')`, { method: "PATCH", body: JSON.stringify({ values: [["Orçamento", L.meio || ""]] }) });
+        }
+        if (!String(OB.v[OB.iCab][COL_TIPO] || "").trim())
+          await graph(`${urlAba("Orçamento")}/range(address='AH${OB.iCab + 1}:AI${OB.iCab + 1}')`, { method: "PATCH", body: JSON.stringify({ values: [["Tipo (app)", "Meio de pagamento (app)"]] }) });
+        invalidarVisoes(); aviso("✅ Movidos para Variáveis."); await abrirOrcamento();
+      } catch (e) { aviso("Não consegui mover: " + e.message, "erro"); }
+    };
+  }
+
+  const grupos = {};
+  OB.linhas.forEach(L => (grupos[L.grupo] ||= []).push(L));
+  Object.entries(grupos).forEach(([g, ls]) => {
+    const c = document.createElement("div"); c.className = "card ogrupo";
+    const tot = ls.reduce((a, L) => a + valorLinhaMes(L, C), 0);
+    c.innerHTML = `<div style="display:flex;justify-content:space-between"><h2></h2><b class="t"></b></div>`;
+    c.querySelector("h2").textContent = g; c.querySelector(".t").textContent = brl(tot);
+    ls.forEach(L => {
+      const val = valorLinhaMes(L, C);
+      const el = document.createElement("div"); el.className = "oitem" + (val === 0 ? " zerada" : "");
+      el.innerHTML = `<div class="info"><div class="desc"></div><div class="sub"></div></div><div class="val"></div>`;
+      el.querySelector(".desc").textContent = L.linha;
+      const lancado = L.tipo === "Recorrente" && ehCartao(L.meio) && L.segs.length;
+      el.querySelector(".sub").innerHTML = `<span class="badge ${L.tipo === "Recorrente" ? "rec" : "orc"}">${L.tipo}${lancado ? " · lançado" : ""}</span>`;
+      el.querySelector(".sub").append([L.meio, L.cat, L.pessoa].filter(Boolean).join(" · "));
+      el.querySelector(".val").textContent = brl(val);
+      el.onclick = () => editarLinhaOrc(L);
+      c.appendChild(el);
+    });
+    alvo.appendChild(c);
+  });
+  const add = document.createElement("div"); add.className = "card";
+  add.innerHTML = `<button type="button" id="btnNovaLinha">＋ Incluir nova linha</button>`;
+  alvo.appendChild(add);
+  $("btnNovaLinha").onclick = () => editarLinhaOrc(null);
+}
+
+// ---------- janela de edição ----------
+let moAcao = null;
+function fecharModalOrc() { $("modalOrc").classList.remove("aberto"); moAcao = null; $("moSalvar").disabled = false; $("moSalvar").textContent = "Salvar"; }
+$("moCancelar").onclick = fecharModalOrc;
+$("modalOrc").onclick = e => { if (e.target.id === "modalOrc") fecharModalOrc(); };
+
+function campoSelect(rot, id, opcoes, valor) {
+  return `<label for="${id}">${rot}</label><select id="${id}">${opcoes.map(o => `<option${o === valor ? " selected" : ""}>${o.replace(/</g, "&lt;")}</option>`).join("")}</select>`;
+}
+function editarLinhaOrc(L) {
+  const C = OB.desde, nova = !L;
+  const meios = ["", ...LISTAS.contas.map(c => c[0]), "Boleto", "Débito automático"];
+  const grupos = [...new Set(OB.linhas.map(x => x.grupo))].filter(g => OB.linhas.filter(x => x.grupo === g).length >= 2);
+  $("moTitulo").textContent = nova ? "Incluir nova linha" : L.linha;
+  $("moCorpo").innerHTML = `
+    ${nova ? `<label for="moLinha">Nome da linha</label><input id="moLinha" placeholder="Ex.: Escola de inglês">
+      ${campoSelect("Grupo", "moGrupo", grupos, "Variáveis")}
+      ${campoSelect("Categoria", "moCat", LISTAS.categorias.map(c => c[0]), "")}
+      ${campoSelect("Pessoa", "moPessoa", cfg.pessoas, cfg.pessoas[0])}`
+    : `<div class="sub" style="font-size:.85rem;color:#666">${L.grupo} · ${L.cat} · ${L.pessoa}</div>`}
+    ${campoSelect("Tipo", "moTipo", ["Orçamento", "Recorrente"], nova ? "Orçamento" : L.tipo)}
+    ${campoSelect("Meio de pagamento", "moMeio", meios, nova ? "" : L.meio)}
+    <label for="moValor">Valor mensal a partir de ${serialParaMes(C)}</label>
+    <div class="valorBox"><span>R$</span><input id="moValor" inputmode="numeric" style="text-align:right;padding-left:40px"></div>
+    <label for="moAte">Até</label><select id="moAte"></select>
+    <div class="nota" id="moNota" style="background:#eef3f8;color:#334"></div>`;
+  const ate = $("moAte"); OB.meses.filter(m => m.serial >= C).forEach(m => ate.add(new Option(m.txt, m.serial)));
+  ate.value = OB.meses[OB.meses.length - 1].serial;
+  const vi = $("moValor"); vi.value = formatarValor(nova ? 0 : valorLinhaMes(L, C));
+  vi.addEventListener("input", () => { const d = vi.value.replace(/\D/g, "").replace(/^0+/, "").slice(0, 11); vi.value = d ? formatarValor(Number(d) / 100) : ""; nota(); });
+  const nota = () => {
+    const tipo = $("moTipo").value, meio = $("moMeio").value;
+    $("moNota").textContent = tipo === "Recorrente" && ehCartao(meio)
+      ? `Será lançado no ${meio} como compra parcelada, de ${serialParaMes(C)} até ${serialParaMes(Number(ate.value))}, e o valor no Orçamento fica zerado nesse período (para não contar duas vezes).`
+      : `O valor fica no Orçamento de ${serialParaMes(C)} até ${serialParaMes(Number(ate.value))}. A planilha considera o real quando estourar e o orçado enquanto não estourar.`;
+  };
+  ["moTipo", "moMeio", "moAte"].forEach(id => $(id).onchange = nota); nota();
+  $("moSalvar").disabled = false; $("moSalvar").textContent = "Salvar";
+  $("moExcluir").style.display = nova ? "none" : "";
+  $("moExcluir").textContent = `Excluir a partir de ${serialParaMes(C)}`;
+  $("moExcluir").onclick = () => confirmarOrc(L, { excluir: true });
+  $("moSalvar").onclick = () => confirmarOrc(L, {
+    nova, linha: nova ? $("moLinha").value.trim() : L.linha, grupo: nova ? $("moGrupo").value : L.grupo,
+    cat: nova ? $("moCat").value : L.cat, pessoa: nova ? $("moPessoa").value : L.pessoa,
+    tipo: $("moTipo").value, meio: $("moMeio").value, valor: paraNumero(vi.value || "0") || 0, ate: Number(ate.value)
+  });
+  $("modalOrc").classList.add("aberto");
+}
+
+// ---------- plano de alterações + confirmação ----------
+function planejar(L, op) {
+  const C = OB.desde, ultimo = OB.meses[OB.meses.length - 1].serial;
+  const passos = []; // {txt, fn}
+  const recCartao = !op.excluir && op.tipo === "Recorrente" && ehCartao(op.meio);
+  const ate = op.ate || ultimo;
+  // 1) cortar parcelas recorrentes já lançadas a partir de C
+  if (L) L.segs.forEach(sg => {
+    const fim = addMes(sg.ini, sg.n - 1);
+    if (fim < C) return;
+    if (sg.ini >= C) passos.push({ txt: `Apagar recorrente lançado (${sg.conta}, ${serialParaMes(sg.ini)}–${serialParaMes(fim)})`, tipo: "del", sg });
+    else { const n2 = difMeses(sg.ini, C); passos.push({ txt: `Encurtar recorrente lançado para terminar em ${serialParaMes(addMes(C, -1))} (${n2}x)`, tipo: "short", sg, n2 }); }
+  });
+  // 2) valores no Orçamento da competência em diante
+  const novosOrc = OB.meses.filter(m => m.serial >= C).map(m => {
+    if (op.excluir || recCartao) return 0;
+    return m.serial <= ate ? op.valor : (L ? Number(OB.v[L.row][m.col]) || 0 : 0);
+  });
+  passos.push({ txt: op.excluir ? `Zerar a linha no Orçamento de ${serialParaMes(C)} em diante`
+    : recCartao ? `Zerar a linha no Orçamento de ${serialParaMes(C)} em diante (passa a ser lançada no cartão)`
+    : `Orçamento: ${brl(op.valor)} por mês de ${serialParaMes(C)} até ${serialParaMes(ate)}`, tipo: "orc", valores: novosOrc });
+  // 3) lançar parcelado no cartão
+  if (recCartao && op.valor > 0) {
+    const n = difMeses(C, ate) + 1;
+    passos.push({ txt: `Lançar no ${op.meio}: ${n}x de ${brl(op.valor)} (${serialParaMes(C)}–${serialParaMes(ate)})`, tipo: "seg", ini: C, n, valor: op.valor, meio: op.meio });
+  }
+  // 4) tipo e meio (colunas AH/AI)
+  if (!op.excluir) passos.push({ txt: `Marcar como ${op.tipo}${op.meio ? " · " + op.meio : ""}`, tipo: "meta" });
+  return passos;
+}
+
+function confirmarOrc(L, op) {
+  if (!op.excluir) {
+    if (op.nova && (!op.linha || !op.cat)) return aviso("Preencha o nome e a categoria da nova linha.", "erro");
+    if (op.tipo === "Recorrente" && !op.meio) return aviso("Escolha o meio de pagamento do recorrente.", "erro");
+  }
+  const passos = planejar(L, op);
+  $("moTitulo").textContent = (op.excluir ? "Excluir " : op.nova ? "Incluir " : "Alterar ") + (L ? L.linha : op.linha) + "?";
+  $("moCorpo").innerHTML = `<div style="font-size:.9rem;margin-bottom:4px">O que vai ser feito (a partir de ${serialParaMes(OB.desde)}):</div>
+    <div class="prevLista">${passos.map(p => `<div><span>• ${p.txt.replace(/</g, "&lt;")}</span></div>`).join("")}</div>
+    <small>Os meses antes de ${serialParaMes(OB.desde)} não mudam.</small>`;
+  $("moExcluir").style.display = "none";
+  $("moSalvar").textContent = "Confirmar";
+  $("moSalvar").onclick = () => executarOrc(L, op, passos);
+}
+
+async function executarOrc(L, op, passos) {
+  const b = $("moSalvar"); b.disabled = true; b.textContent = "Salvando…";
+  try {
+    const cols = await lerColunas(), k = idxCols(cols);
+    // linha nova: insere dentro do grupo (assim os totais da aba continuam somando)
+    if (op.nova) {
+      const doGrupo = OB.linhas.filter(x => x.grupo === op.grupo);
+      const pos = doGrupo[doGrupo.length - 1].row + 1; // nº da linha no Excel = última do grupo
+      await graph(`${urlAba("Orçamento")}/range(address='A${pos}:AI${pos}')/insert`, { method: "POST", body: JSON.stringify({ shift: "Down" }) });
+      const tipo0 = (LISTAS.categorias.find(c => c[0] === op.cat) || [])[2] || "Despesa";
+      await graph(`${urlAba("Orçamento")}/range(address='A${pos}:E${pos}')`, { method: "PATCH", body: JSON.stringify({ values: [[tipo0, op.grupo, op.linha, op.cat, op.pessoa]] }) });
+      const zeros = OB.meses.map(() => 0);
+      await graph(`${urlAba("Orçamento")}/range(address='${colunaLetra(OB.meses[0].col)}${pos}:${colunaLetra(OB.meses[OB.meses.length - 1].col)}${pos}')`, { method: "PATCH", body: JSON.stringify({ values: [zeros] }) });
+      L = { row: pos - 1, grupo: op.grupo, linha: op.linha, cat: op.cat, pessoa: op.pessoa, segs: [] };
+    }
+    const exc = { linha: L.row + 1 };
+    // cabeçalhos das colunas novas
+    if (!String(OB.v[OB.iCab][COL_TIPO] || "").trim())
+      await graph(`${urlAba("Orçamento")}/range(address='AH${OB.iCab + 1}:AI${OB.iCab + 1}')`, { method: "PATCH", body: JSON.stringify({ values: [["Tipo (app)", "Meio de pagamento (app)"]] }) });
+    const apagar = [];
+    for (const p of passos) {
+      if (p.tipo === "short") {
+        const nova = cols.map(() => null); nova[k.N] = p.n2; nova[k.V] = Math.round(p.sg.parcela * p.n2 * 100) / 100;
+        await graph(`${urlTabela()}/rows/itemAt(index=${p.sg.index})`, { method: "PATCH", body: JSON.stringify({ values: [nova] }) });
+      } else if (p.tipo === "del") apagar.push(p.sg.index);
+      else if (p.tipo === "orc") {
+        const ms = OB.meses.filter(m => m.serial >= OB.desde);
+        if (ms.length) await graph(`${urlAba("Orçamento")}/range(address='${colunaLetra(ms[0].col)}${exc.linha}:${colunaLetra(ms[ms.length - 1].col)}${exc.linha}')`,
+          { method: "PATCH", body: JSON.stringify({ values: [p.valores] }) });
+      } else if (p.tipo === "seg") {
+        const mapa = {
+          "data": addMes(p.ini, -1), "pessoa": pessoaLanc(op.pessoa || L.pessoa, p.meio), "categoria": op.cat || L.cat, "descrição": op.linha || L.linha, "descricao": op.linha || L.linha,
+          "conta / cartão": p.meio, "valor total (r$)": Math.round(p.valor * p.n * 100) / 100, "nº parcelas": p.n,
+          "o que comprei": MARCA_REC + (op.linha || L.linha), "lançado por": cfg.ultimoQuem || cfg.pessoas[0], "lancado por": cfg.ultimoQuem || cfg.pessoas[0]
+        };
+        const linha = cols.map(c => { const kk = c.toLowerCase(); return kk in mapa ? mapa[kk] : null; });
+        await gravarSemDuplicar(linha, cols); marcarVisto(linha, cols);
+      } else if (p.tipo === "meta") {
+        await graph(`${urlAba("Orçamento")}/range(address='AH${exc.linha}:AI${exc.linha}')`, { method: "PATCH", body: JSON.stringify({ values: [[op.tipo, op.meio || ""]] }) });
+      }
+    }
+    for (const idx of apagar.sort((a, b) => b - a)) {
+      let r = await graphBruto(`${urlTabela()}/rows/itemAt(index=${idx})`, { method: "DELETE" });
+      if (!r.ok) r = await graphBruto(`${urlTabela()}/rows/itemAt(index=${idx})/range/delete`, { method: "POST", body: JSON.stringify({ shift: "Up" }) });
+    }
+    fecharModalOrc(); b.disabled = false; b.textContent = "Salvar";
+    invalidarVisoes(); linhasTabela = null;
+    aviso(`✅ ${op.excluir ? "Linha excluída" : op.nova ? "Linha incluída" : "Linha alterada"} a partir de ${serialParaMes(OB.desde)}.`);
+    await abrirOrcamento(); carregarUltimos();
+  } catch (e) {
+    b.disabled = false; b.textContent = "Confirmar";
+    aviso("Não foi possível concluir: " + e.message + ". Confira a linha no Orçamento.", "erro");
+  }
+}
+
+// ---------- lançar recorrentes de cartão a partir da competência ----------
+async function previaMigracao(pend) {
+  const C = OB.desde;
+  if (!fat.base) { try { await carregarBaseFaturas(); } catch {} }
+  const reais = fat.base ? fat.base.linhas : [];
+  const recs = fat.base ? fat.base.recorrentes || [] : [];
+  const plano = pend.map(L => {
+    const rec = recs.find(r => normal(r.linha) === normal(L.linha) && r.pessoa === L.pessoa);
+    // valores por mês (pula meses com cobrança real já lançada)
+    const meses = OB.meses.filter(m => m.serial >= C).map(m => {
+      const orc = Number(OB.v[L.row][m.col]) || 0;
+      const cobrado = rec ? reais.filter(l => l.mesImp === m.serial).filter(rec.casa).reduce((a, l) => a + l.val, 0) : 0;
+      return { serial: m.serial, valor: Math.max(0, Math.round((orc - cobrado) * 100) / 100) };
+    });
+    // agrupa meses seguidos com o mesmo valor em uma compra parcelada
+    const segs = []; let cur = null;
+    meses.forEach(m => {
+      if (m.valor > 0 && cur && cur.valor === m.valor && difMeses(cur.ini, m.serial) === cur.n) cur.n++;
+      else if (m.valor > 0) { cur = { ini: m.serial, n: 1, valor: m.valor }; segs.push(cur); }
+      else cur = null;
+    });
+    return { L, segs };
+  });
+  const total = plano.reduce((a, p) => a + p.segs.length, 0);
+  $("moTitulo").textContent = `Lançar ${pend.length} recorrentes no cartão`;
+  $("moCorpo").innerHTML = `<div style="font-size:.9rem">Serão criadas ${total} compras parceladas na aba Lançar, e esses valores serão zerados no Orçamento de ${serialParaMes(C)} em diante:</div>
+    <div class="prevLista">${plano.map(p => p.segs.map(sg => `<div><span>${p.L.linha.replace(/</g, "&lt;")} · ${p.L.meio}</span><span>${sg.n}x ${brl(sg.valor)} (${serialParaMes(sg.ini)}–${serialParaMes(addMes(sg.ini, sg.n - 1))})</span></div>`).join("")).join("")}</div>
+    <small>Depois disso, não lance esses recorrentes quando chegar o SMS: eles já estarão na fatura.</small>`;
+  $("moExcluir").style.display = "none";
+  $("moSalvar").textContent = "Confirmar"; $("moSalvar").disabled = false;
+  $("moSalvar").onclick = async () => {
+    const b = $("moSalvar"); b.disabled = true;
+    try {
+      const cols = await lerColunas();
+      if (!String(OB.v[OB.iCab][COL_TIPO] || "").trim())
+        await graph(`${urlAba("Orçamento")}/range(address='AH${OB.iCab + 1}:AI${OB.iCab + 1}')`, { method: "PATCH", body: JSON.stringify({ values: [["Tipo (app)", "Meio de pagamento (app)"]] }) });
+      let n = 0;
+      for (const p of plano) {
+        for (const sg of p.segs) {
+          b.textContent = `Lançando ${++n} de ${total}…`;
+          const mapa = { "data": addMes(sg.ini, -1), "pessoa": pessoaLanc(p.L.pessoa, p.L.meio), "categoria": p.L.cat, "descrição": p.L.linha, "descricao": p.L.linha,
+            "conta / cartão": p.L.meio, "valor total (r$)": Math.round(sg.valor * sg.n * 100) / 100, "nº parcelas": sg.n,
+            "o que comprei": MARCA_REC + p.L.linha, "lançado por": pessoaLanc(p.L.pessoa, p.L.meio), "lancado por": pessoaLanc(p.L.pessoa, p.L.meio) };
+          const linha = cols.map(c => { const kk = c.toLowerCase(); return kk in mapa ? mapa[kk] : null; });
+          await gravarSemDuplicar(linha, cols); marcarVisto(linha, cols);
+        }
+        const ms = OB.meses.filter(m => m.serial >= C);
+        await graph(`${urlAba("Orçamento")}/range(address='${colunaLetra(ms[0].col)}${p.L.row + 1}:${colunaLetra(ms[ms.length - 1].col)}${p.L.row + 1}')`,
+          { method: "PATCH", body: JSON.stringify({ values: [ms.map(() => 0)] }) });
+        await graph(`${urlAba("Orçamento")}/range(address='AH${p.L.row + 1}:AI${p.L.row + 1}')`, { method: "PATCH", body: JSON.stringify({ values: [["Recorrente", p.L.meio]] }) });
+      }
+      fecharModalOrc(); invalidarVisoes(); linhasTabela = null;
+      aviso(`✅ ${total} compras recorrentes lançadas no cartão a partir de ${serialParaMes(C)}.`);
+      await abrirOrcamento(); carregarUltimos();
+    } catch (e) { b.disabled = false; b.textContent = "Confirmar"; aviso("Parei no meio: " + e.message + ". Abra o Orçamento de novo para ver o que falta.", "erro"); }
+  };
+  $("modalOrc").classList.add("aberto");
+}
+
+// ---------- fechar mês (Config!B14 = Último mês realizado) ----------
+async function fecharMes(serial) {
+  if (!confirm(`Fechar ${serialParaMes(serial)}? A partir daí a planilha considera só o gasto real desse mês.`)) return;
+  try {
+    await graph(`${urlAba("Config")}/range(address='B14')`, { method: "PATCH", body: JSON.stringify({ values: [[serial]] }) });
+    invalidarVisoes(); aviso(`🔒 ${serialParaMes(serial)} fechado.`); await abrirOrcamento();
+  } catch (e) { aviso("Não consegui fechar o mês: " + e.message, "erro"); }
+}
+
+// SMS de recorrente já lançado: avisa para não lançar de novo
+function avisoRecorrente(desc) {
+  const recs = (fat.base && fat.base.recorrentes) || [];
+  const r = recs.find(x => x.casa({ desc, cat: "" }) || x.casa({ desc, cat: x.cat }));
+  return r ? r.linha : "";
 }
 
 // depois de salvar ou excluir, as visões precisam ser recalculadas
