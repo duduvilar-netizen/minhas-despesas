@@ -1166,10 +1166,16 @@ let sessao = null;
 const esperar = ms => new Promise(r => setTimeout(r, ms));
 async function abrirSessao() {
   if (sessao !== null) return sessao;
-  try {
-    const r = await graph(baseWorkbook() + "/createSession", { method: "POST", body: JSON.stringify({ persistChanges: false }) });
-    sessao = r.id;
-  } catch { sessao = ""; } // se não der, lê sem trocar seleções
+  // abrir sessão temporária pode repetir sem risco (não grava nada na planilha)
+  for (let t = 1; t <= 4; t++) {
+    try {
+      const resp = await graphBruto(baseWorkbook() + "/createSession", { method: "POST", body: JSON.stringify({ persistChanges: false }) });
+      if (resp.ok) { sessao = (await resp.json()).id; return sessao; }
+      if (![429, 500, 502, 503, 504].includes(resp.status)) break;
+    } catch (e) { if (!ehFalhaRede(e)) break; }
+    if (t < 4) await esperar(1500 * t);
+  }
+  sessao = ""; // se não der, lê sem trocar seleções
   return sessao;
 }
 const urlAba = nome => `${baseWorkbook()}/worksheets/${encodeURIComponent(nome)}`;
@@ -1186,7 +1192,10 @@ async function gs(url, opcoes = {}, tentativa = 1) {
     await esperar(Math.max(ra * 1000, 2500 * tentativa));
     return gs(url, opcoes, tentativa + 1);
   }
-  if (resp.status === 404 && sid) sessao = null; // sessão expirou
+  if (resp.status === 404 && sid) { // sessão expirou: abre outra e tenta de novo
+    sessao = null;
+    if (tentativa < 4) return gs(url, opcoes, tentativa + 1);
+  }
   if (!resp.ok) {
     const e = await resp.json().catch(() => ({}));
     let m = e?.error?.message || ("Erro " + resp.status);
