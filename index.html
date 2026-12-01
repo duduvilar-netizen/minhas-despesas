@@ -369,7 +369,7 @@
   <button type="button" data-v="vOrc"><span>🗂️</span>Orçamento</button>
   <button type="button" data-v="vImp"><span>📥</span>Importar lançamentos</button>
   <button type="button" data-v="cfg"><span>⚙️</span>Configurações</button>
-  <div id="versaoApp" style="font-size:.7rem;color:#999;text-align:center;padding:6px 0 2px">Versão 30/11 · 23h15</div>
+  <div id="versaoApp" style="font-size:.7rem;color:#999;text-align:center;padding:6px 0 2px">Versão 01/12 · 06h10</div>
 </nav>
 
 <div id="modalDet" role="dialog" aria-modal="true">
@@ -2892,8 +2892,12 @@ async function detalheCategoria(box, cat, total, mesTxt, pessoa) {
     if (!OB.v) { try { await carregarOrcCompleto(); } catch {} }
     const cols = await lerColunas(), k = idxCols(cols);
     if (!linhasTabela) linhasTabela = (await graph(urlTabela() + "/rows?$select=index,values")).value.map(r => ({ index: r.index, v: r.values[0] }));
-    const itens = fat.base.linhas.filter(l => l.mesImp === serial && normal(l.cat) === normal(cat) && l.pessoa === pessoa && l.tipo !== "Receita")
-      .map(l => ({ conta: l.conta || l.forma || "Sem conta", desc: l.desc, val: l.val, sub: [l.comp ? "compra " + serialParaMes(l.comp) : "", l.origem].filter(Boolean).join(" · "), abrir: () => detalheDaFatura({ bruto: l, desc: l.desc, val: l.val }) }));
+    // quem paga é o dono da conta/cartão (ex.: compra da Luana no cartão do Dudu conta para o Dudu)
+    const dono = l => (LISTAS.contas.find(c => normal(c[0]) === normal(l.conta)) || [])[2] || l.pessoa;
+    const itens = fat.base.linhas.filter(l => l.mesImp === serial && normal(l.cat) === normal(cat) && dono(l) === pessoa && l.tipo !== "Receita")
+      .map(l => ({ conta: l.conta || l.forma || "Sem conta", desc: l.desc, val: l.val,
+        sub: [l.comp ? "compra " + serialParaMes(l.comp) : "", l.pessoa && l.pessoa !== pessoa ? "usado por " + l.pessoa : "", l.origem].filter(Boolean).join(" · "),
+        abrir: () => detalheDaFatura({ bruto: l, desc: l.desc, val: l.val }) }));
     // receitas não estão na base de cartões: vêm da aba Lançar
     if (!itens.length) linhasTabela.forEach((r, pos) => {
       const v = r.v; if (typeof v[k.D] !== "number") return;
