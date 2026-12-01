@@ -369,7 +369,7 @@
   <button type="button" data-v="vOrc"><span>🗂️</span>Orçamento</button>
   <button type="button" data-v="vImp"><span>📥</span>Importar lançamentos</button>
   <button type="button" data-v="cfg"><span>⚙️</span>Configurações</button>
-  <div id="versaoApp" style="font-size:.7rem;color:#999;text-align:center;padding:6px 0 2px">Versão 30/11 · 23h20</div>
+  <div id="versaoApp" style="font-size:.7rem;color:#999;text-align:center;padding:6px 0 2px">Versão 30/11 · 23h15</div>
 </nav>
 
 <div id="modalDet" role="dialog" aria-modal="true">
@@ -3126,7 +3126,7 @@ async function salvarAjusteEmpresa(novo, mud) {
     const prem = { aliq: lin("aliq"), pctD: lin("pctD"), teto: lin("teto"), cont: lin("cont") };
     await graph(`${urlAba("Empresa")}/range(address='A${EMP.P.cab}:B${EMP.P.dasPrem}')`, { method: "PATCH", body: JSON.stringify({ values: [
       ["PREMISSAS POR MÊS (ajustadas pelo app)", "Vale a partir do mês em que aparecem; antes disso, aba Config"],
-      ["Alíquota impostos empresa", "Premissa"], ["Participação dividendos Dudu", "Premissa"], ["Participação dividendos Luana", "= 1 − Dudu"],
+      ["Alíquota impostos empresa", "Premissa"], ["Participação dividendos Dudu", "Premissa"], ["Participação dividendos Luana", "1 − Dudu (calculado)"],
       ["Teto mensal dividendos Dudu", "Premissa"], ["Contadora (mensal)", "Premissa"],
       ["DAS do faturamento (pago no mês)", "Salário × alíquota (ou digitado)"],
       ["DAS do prêmio (pago neste mês, sobre o prêmio do mês anterior)", "Prêmio anterior × alíquota (ou digitado)"]] }) });
