@@ -412,7 +412,7 @@
   <button type="button" data-v="vOrc"><span>🗂️</span>Orçamento</button>
   <button type="button" data-v="vImp"><span>📥</span>Importar lançamentos</button>
   <button type="button" data-v="cfg"><span>⚙️</span>Configurações</button>
-  <div id="versaoApp" style="font-size:.7rem;color:#999;text-align:center;padding:6px 0 2px">Versão 01/12 · 08h00</div>
+  <div id="versaoApp" style="font-size:.7rem;color:#999;text-align:center;padding:6px 0 2px">Versão 01/12 · 08h10</div>
 </nav>
 
 <div id="modalDet" role="dialog" aria-modal="true">
@@ -3389,7 +3389,7 @@ async function cotacao(tk) {
   throw ultimoErro || new Error("cotação indisponível");
 }
 async function lerInvest() {
-  const r = await graph(`${urlAba("Investimentos")}/range(address='A1:AC28')?$select=values,formulas`);
+  const r = await graph(`${urlAba("Investimentos")}/range(address='A1:AD28')?$select=values,formulas`);
   const v = r.values, f = r.formulas;
   const iCab = v.findIndex(l => String(l[0]).trim() === "Ativo");
   const meses = [];
@@ -3419,11 +3419,33 @@ async function abrirInvest() {
     const hoje = serialHoje(), d = INV.d;
     if (!INV.mes) INV.mes = d.meses.some(m => m.serial === hoje) ? hoje : d.meses[d.meses.length - 1].serial;
     await Promise.all(d.ativos.filter(a => a.acao).map(a => cotacao(a.tk).catch(() => {})));
+    await ajustarProjecao();
     await marcarAMercado();
     desenharInvest();
   } catch (e) { erroNoCard(alvo, e); }
 }
 const valorInv = (a, c) => num(INV.d.v[a.row - 1][c]);
+// Uma vez só: os meses ainda não fechados que estavam com valor digitado passam a projetar
+// do mês anterior (rendimento projetado + aporte). Marca feita em AD1 para não repetir.
+async function ajustarProjecao() {
+  const d = INV.d, L = colunaLetra, hoje = serialHoje();
+  if (String(d.v[0][29] || "").trim() === "projecao-ok" || d.iPrem < 0) return;
+  const abertos = d.meses.filter(x => d.fech !== null && x.serial > d.fech);
+  let mexeu = false;
+  for (const a of d.ativos) {
+    const futuros = abertos.filter(x => !(a.acao && a.qt !== null && x.serial <= hoje));
+    if (!futuros.length) continue;
+    const aporte = d.f[a.row - 1].some(ff => String(ff).includes("$18"));
+    const linhaF = futuros.map(x => String(d.f[a.row - 1][x.c] ?? "").startsWith("=") ? null
+      : `=${L(x.c - 1)}${a.row}*(1+$B$${d.iPrem + 1})` + (aporte ? `+${L(x.c)}$18` : ""));
+    if (!linhaF.some(x => x !== null)) continue;
+    await graph(`${urlAba("Investimentos")}/range(address='${L(futuros[0].c)}${a.row}:${L(futuros[futuros.length - 1].c)}${a.row}')`, { method: "PATCH", body: JSON.stringify({ formulas: [linhaF] }) });
+    mexeu = true;
+  }
+  await graph(`${urlAba("Investimentos")}/range(address='AD1')`, { method: "PATCH", body: JSON.stringify({ values: [["projecao-ok"]] }) });
+  if (mexeu) await lerInvest();
+}
+
 // mês corrente aberto: o valor das ações na planilha acompanha a cotação do dia
 async function marcarAMercado() {
   const d = INV.d, hoje = serialHoje(), m = d.meses.find(x => x.serial === hoje);
