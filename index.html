@@ -164,6 +164,18 @@
   details.sec summary::before { content:"▸"; margin-right:6px; color:#999; transition:transform .15s; }
   details.sec[open] summary::before { transform:rotate(90deg); }
   details.sec summary .t { flex:1; }
+  details.cat { padding:6px 0 6px 10px; font-size:.9rem; border-bottom:1px dashed #eee; }
+  details.cat > summary, details.conta > summary { display:flex; justify-content:space-between; gap:8px; list-style:none; cursor:pointer; }
+  details.cat > summary::-webkit-details-marker, details.conta > summary::-webkit-details-marker { display:none; }
+  details.cat > summary::before, details.conta > summary::before { content:"▸"; color:#999; margin-right:4px; transition:transform .15s; }
+  details.cat[open] > summary::before, details.conta[open] > summary::before { transform:rotate(90deg); }
+  details.cat > summary .l, details.conta > summary .l { flex:1; }
+  .catCorpo { padding:4px 0 2px 12px; }
+  details.conta { padding:5px 0; font-size:.86rem; color:#333; }
+  details.conta > summary .l small { color:#888; font-weight:400; }
+  .itemCat { display:flex; justify-content:space-between; gap:8px; padding:5px 0 5px 14px; font-size:.82rem; color:#444; border-bottom:1px solid #f1f1f1; cursor:pointer; }
+  .itemCat:active { background:#f3f6f9; } .itemCat small { color:#888; display:block; }
+  .itemCat.prev { color:#a15c00; }
   .lin { display:flex; justify-content:space-between; gap:10px; font-size:.86rem; padding:5px 0 5px 18px; color:#333; }
   .lin .l { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .lin .v { white-space:nowrap; font-variant-numeric:tabular-nums; }
@@ -1318,9 +1330,12 @@ function desenharPrevisao() {
       c3.appendChild(atual);
     } else if (ehFilho) {
       if (Math.abs(l.vals[im]) < 0.005) return;
-      const d = document.createElement("div"); d.className = "lin";
-      d.innerHTML = '<span class="l"></span><span class="v"></span>';
-      d.firstChild.textContent = l.rot; d.lastChild.textContent = brl0(l.vals[im]);
+      // categoria: toque para abrir por conta de pagamento e, dentro, cada lançamento
+      const d = document.createElement("details"); d.className = "cat";
+      d.innerHTML = '<summary><span class="l"></span><span class="v"></span></summary><div class="catCorpo"></div>';
+      d.querySelector(".l").textContent = l.rot; d.querySelector(".v").textContent = brl0(l.vals[im]);
+      const total = l.vals[im], mesTxt = prev.mes, pessoa = prev.pessoa;
+      d.addEventListener("toggle", () => { if (d.open && !d.dataset.ok) { d.dataset.ok = 1; detalheCategoria(d.querySelector(".catCorpo"), l.rot, total, mesTxt, pessoa); } });
       atual.appendChild(d);
     } else {
       atual = null;
@@ -2846,6 +2861,76 @@ function previaDuplicados(dups) {
     } catch (e) { b.disabled = false; b.textContent = "Corrigir"; aviso("Parei no meio: " + e.message + ". Abra o Orçamento de novo para conferir.", "erro"); }
   };
   $("modalOrc").classList.add("aberto");
+}
+
+
+// ---------- Previsão: abrir uma categoria por conta de pagamento e lançamentos ----------
+function mesTxtParaSerial(txt) {
+  const [m, a] = String(txt).split("/"); const i = MESES.indexOf(m);
+  if (i < 0 || !a) return null;
+  return Math.round((Date.UTC(2000 + Number(a), i, 1) - Date.UTC(1899, 11, 30)) / 86400000);
+}
+async function detalheCategoria(box, cat, total, mesTxt, pessoa) {
+  box.innerHTML = '<div class="itemCat" style="cursor:default">Carregando…</div>';
+  try {
+    const serial = mesTxtParaSerial(mesTxt);
+    if (!fat.base) await carregarBaseFaturas();
+    if (!OB.v) { try { await carregarOrcCompleto(); } catch {} }
+    const cols = await lerColunas(), k = idxCols(cols);
+    if (!linhasTabela) linhasTabela = (await graph(urlTabela() + "/rows?$select=index,values")).value.map(r => ({ index: r.index, v: r.values[0] }));
+    const itens = fat.base.linhas.filter(l => l.mesImp === serial && normal(l.cat) === normal(cat) && l.pessoa === pessoa && l.tipo !== "Receita")
+      .map(l => ({ conta: l.conta || l.forma || "Sem conta", desc: l.desc, val: l.val, sub: [l.comp ? "compra " + serialParaMes(l.comp) : "", l.origem].filter(Boolean).join(" · "), abrir: () => detalheDaFatura({ bruto: l, desc: l.desc, val: l.val }) }));
+    // receitas não estão na base de cartões: vêm da aba Lançar
+    if (!itens.length) linhasTabela.forEach((r, pos) => {
+      const v = r.v; if (typeof v[k.D] !== "number") return;
+      const d = new Date(Date.UTC(1899, 11, 30) + v[k.D] * 86400000);
+      const mesL = Math.round((Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) - Date.UTC(1899, 11, 30)) / 86400000);
+      if (mesL !== serial || normal(v[k.C]) !== normal(cat) || String(v[k.P]).trim() !== pessoa) return;
+      itens.push({ conta: String(v[k.Co] || "Sem conta"), desc: String(v[k.De] || "(sem descrição)"), val: Number(v[k.V]) || 0, sub: serialParaTexto(v[k.D]),
+        abrir: () => detalheDeLinha ? detalheDeLinha(r) : null });
+    });
+    const real = itens.reduce((a, x) => a + x.val, 0);
+    // previsto pelo Orçamento (o que ainda não foi lançado)
+    const previsto = Math.round((total - real) * 100) / 100;
+    const m = OB.meses ? OB.meses.find(x => x.serial === serial) : null;
+    const orcLinhas = m ? OB.linhas.filter(L => normal(L.cat) === normal(cat) && (L.pessoa === pessoa || !cfg.pessoas.includes(L.pessoa)))
+      .map(L => ({ L, v: Number(OB.v[L.row][m.col]) || 0 })).filter(x => Math.abs(x.v) >= 0.005) : [];
+    box.innerHTML = "";
+    const porConta = {};
+    itens.forEach(x => (porConta[x.conta] ||= []).push(x));
+    Object.entries(porConta).sort((a, b) => b[1].reduce((s, x) => s + x.val, 0) - a[1].reduce((s, x) => s + x.val, 0)).forEach(([conta, xs]) => {
+      const d = document.createElement("details"); d.className = "conta";
+      d.innerHTML = '<summary><span class="l"></span><span class="v"></span></summary>';
+      d.querySelector(".l").innerHTML = `💳 <span></span> <small>· ${xs.length} lançamento${xs.length > 1 ? "s" : ""}</small>`;
+      d.querySelector(".l span").textContent = conta;
+      d.querySelector(".v").textContent = brl(xs.reduce((s, x) => s + x.val, 0));
+      xs.sort((a, b) => b.val - a.val).forEach(x => {
+        const it = document.createElement("div"); it.className = "itemCat";
+        it.innerHTML = '<span><span class="d"></span><small></small></span><b></b>';
+        it.querySelector(".d").textContent = x.desc; it.querySelector("small").textContent = x.sub;
+        it.querySelector("b").textContent = brl(x.val);
+        it.onclick = x.abrir; d.appendChild(it);
+      });
+      box.appendChild(d);
+    });
+    if (Math.abs(previsto) >= 0.5) {
+      const d = document.createElement("details"); d.className = "conta";
+      d.innerHTML = '<summary><span class="l"></span><span class="v"></span></summary>';
+      d.querySelector(".l").innerHTML = previsto > 0 ? "🗂️ Previsto pelo Orçamento <small>· ainda não lançado</small>" : "↔️ Ajuste <small>· lançado acima do previsto</small>";
+      d.querySelector(".v").textContent = brl(previsto);
+      if (orcLinhas.length) orcLinhas.forEach(x => {
+        const it = document.createElement("div"); it.className = "itemCat prev"; it.style.cursor = "default";
+        it.innerHTML = '<span><span class="d"></span><small></small></span><b></b>';
+        it.querySelector(".d").textContent = x.L.linha;
+        it.querySelector("small").textContent = ["Orçado no mês", x.L.meio ? "pago por " + x.L.meio : "meio de pagamento não definido", x.L.tipo].filter(Boolean).join(" · ");
+        it.querySelector("b").textContent = brl(x.v);
+        d.appendChild(it);
+      });
+      else { const it = document.createElement("div"); it.className = "itemCat prev"; it.style.cursor = "default"; it.textContent = "Calculado pela planilha (orçamento − lançado)."; d.appendChild(it); }
+      box.appendChild(d);
+    }
+    if (!box.children.length) box.innerHTML = '<div class="itemCat" style="cursor:default">Sem lançamentos neste mês.</div>';
+  } catch (e) { box.innerHTML = ""; const d = document.createElement("div"); d.className = "itemCat"; d.textContent = "Não consegui abrir: " + e.message; box.appendChild(d); }
 }
 
 // ---------- fechar mês (Config!B14 = Último mês realizado) ----------
