@@ -1388,6 +1388,10 @@ function desenharEmpresa() {
   const val = nome => (L(nome)?.vals[im]) || 0;
   desenharChips(meses, desenharEmpresa);
   const alvo = $("prevConteudo"); alvo.innerHTML = "";
+  const ca = document.createElement("div"); ca.className = "card";
+  ca.innerHTML = '<button type="button" class="sec" id="btnEmpAjustar" style="margin:0">✏️ Ajustar valores da empresa</button>';
+  alvo.appendChild(ca);
+  $("btnEmpAjustar").onclick = () => abrirAjusteEmpresa();
 
   // seletor Total / Dudu / Luana
   const cs = document.createElement("div"); cs.className = "card";
@@ -2940,6 +2944,168 @@ async function detalheCategoria(box, cat, total, mesTxt, pessoa) {
     }
     if (!box.children.length) box.innerHTML = '<div class="itemCat" style="cursor:default">Sem lançamentos neste mês.</div>';
   } catch (e) { box.innerHTML = ""; const d = document.createElement("div"); d.className = "itemCat"; d.textContent = "Não consegui abrir: " + e.message; box.appendChild(d); }
+}
+
+
+// ===================================================================
+// AJUSTE DA EMPRESA (aba Empresa) — vale da competência em diante
+// Premissas por mês ficam nas linhas 33–37 da aba Empresa; os meses
+// anteriores continuam usando a aba Config e não mudam.
+// ===================================================================
+const EMP = { R: { sal: 4, bon: 5, imp: 7, inss: 8, irpl: 9, seg: 10, irrf: 11, cont: 12, plD: 15, plL: 16, dif: 18, divD: 19, adD: 20, divL: 21 },
+  P: { cab: 32, aliq: 33, pctD: 34, pctL: 35, teto: 36, cont: 37 } };
+const CFG_REF = { "Config!$B$4": "aliq", "Config!$B$5": "pctD", "Config!$B$6": "pctL", "Config!$B$7": "teto", "Config!$B$8": "cont" };
+let empAj = null;
+
+async function abrirAjusteEmpresa() {
+  $("moTitulo").textContent = "Ajustar valores da empresa";
+  $("moCorpo").innerHTML = '<div class="carregando">Lendo a aba Empresa…</div>';
+  $("moExcluir").style.display = "none"; $("moSalvar").disabled = true; $("moSalvar").textContent = "Salvar";
+  $("modalOrc").classList.add("aberto");
+  try {
+    const [r, cfgV] = await Promise.all([
+      graph(`${urlAba("Empresa")}/range(address='A1:Z40')?$select=values,formulas`),
+      graph(`${urlAba("Config")}/range(address='A4:B8')?$select=values`)
+    ]);
+    const iCab = r.values.findIndex(l => String(l[0]).trim() === "Linha");
+    const meses = [];
+    r.values[iCab].forEach((x, c) => { if (c >= 2 && typeof x === "number") meses.push({ c, serial: Math.round(x), txt: serialParaMes(x) }); });
+    const conf = { aliq: num(cfgV.values[0][1]), pctD: num(cfgV.values[1][1]), pctL: num(cfgV.values[2][1]), teto: num(cfgV.values[3][1]), cont: num(cfgV.values[4][1]) };
+    // último mês realizado → competência padrão = mês seguinte
+    let ult = null; try { ult = (await graph(`${urlAba("Config")}/range(address='B14')?$select=values`)).values[0][0]; } catch {}
+    empAj = { v: r.values, f: r.formulas, meses, conf };
+    const padrao = typeof ult === "number" ? addMes(Math.round(ult), 1) : meses[meses.length - 1].serial;
+    desenharAjusteEmpresa(meses.some(m => m.serial === padrao) ? padrao : meses[meses.length - 1].serial);
+  } catch (e) { $("moCorpo").innerHTML = ""; const d = document.createElement("div"); d.textContent = "Não consegui ler a aba Empresa: " + e.message; $("moCorpo").appendChild(d); }
+}
+// valor efetivo de uma premissa num mês (linha de premissas do app, se o mês já usa; senão a Config)
+function premissaEmp(m, chave) {
+  const fRow = empAj.f[EMP.R.imp - 1][m.c] || "";
+  const usaApp = /\$3[3-7]/.test(fRow) || /\$3[3-7]/.test(empAj.f[EMP.R.divD - 1][m.c] || "") || /\$3[3-7]/.test(empAj.f[EMP.R.cont - 1][m.c] || "");
+  const vApp = empAj.v[EMP.P[chave] - 1] ? empAj.v[EMP.P[chave] - 1][m.c] : "";
+  return usaApp && typeof vApp === "number" ? vApp : empAj.conf[chave];
+}
+function desenharAjusteEmpresa(C) {
+  const m = empAj.meses.find(x => x.serial === C), V = (row) => num(empAj.v[row - 1][m.c]);
+  const atual = {
+    sal: V(EMP.R.sal), bon: V(EMP.R.bon), aliq: premissaEmp(m, "aliq") * 100, inss: -V(EMP.R.inss), irpl: -V(EMP.R.irpl),
+    seg: -V(EMP.R.seg), irrf: -V(EMP.R.irrf), cont: premissaEmp(m, "cont"), plD: V(EMP.R.plD), plL: V(EMP.R.plL),
+    pctD: premissaEmp(m, "pctD") * 100, teto: premissaEmp(m, "teto")
+  };
+  empAj.C = C; empAj.atual = atual;
+  const campo = (id, rot, val, pct, dica) => `<label for="ea_${id}">${rot}</label>
+    <div class="valorBox"><span>${pct ? "%" : "R$"}</span><input id="ea_${id}" data-pct="${pct ? 1 : ""}" inputmode="decimal" style="text-align:right;padding-left:40px" value="${pct ? String(Math.round(val * 100) / 100).replace(".", ",") : formatarValor(val)}"></div>${dica ? `<small>${dica}</small>` : ""}`;
+  $("moTitulo").textContent = "Ajustar valores da empresa";
+  $("moCorpo").innerHTML = `
+    <label for="eaMes" style="margin-top:0">Vale a partir da competência</label><select id="eaMes"></select>
+    <small>Os meses anteriores não mudam. Os valores mensais se repetem até dez/27 (ou até você ajustar de novo).</small>
+    <h3 style="font-size:.95rem;margin:14px 0 0">Receita</h3>
+    ${campo("sal", "Salário (faturamento mensal)", atual.sal)}
+    ${campo("bon", "Bônus / extras — só neste mês", atual.bon)}
+    <h3 style="font-size:.95rem;margin:14px 0 0">Impostos e custos</h3>
+    ${campo("aliq", "Alíquota de impostos (DAS) sobre o faturamento", atual.aliq, true)}
+    ${campo("inss", "INSS (mensal)", atual.inss)}
+    ${campo("irpl", "IR do pró-labore (mensal)", atual.irpl)}
+    ${campo("seg", "Seguro saúde (mensal)", atual.seg)}
+    ${campo("cont", "Contadora (mensal)", atual.cont)}
+    ${campo("irrf", "IRRF sobre dividendos — só neste mês", atual.irrf)}
+    <h3 style="font-size:.95rem;margin:14px 0 0">Sócios</h3>
+    ${campo("plD", "Pró-labore Dudu", atual.plD)}
+    ${campo("plL", "Pró-labore Luana", atual.plL)}
+    ${campo("pctD", "Dividendos: % do Dudu (o resto é da Luana)", atual.pctD, true)}
+    ${campo("teto", "Teto mensal de dividendos do Dudu", atual.teto, false, "O que passar do teto fica no saldo da empresa e sai como adicional nos meses seguintes.")}
+    <div class="nota" id="eaSim" style="background:#eef3f8;color:#334;margin-top:12px"></div>`;
+  const sel = $("eaMes"); empAj.meses.forEach(x => sel.add(new Option(x.txt, x.serial))); sel.value = C;
+  sel.onchange = () => desenharAjusteEmpresa(Number(sel.value));
+  document.querySelectorAll("#moCorpo input[id^=ea_]").forEach(inp => {
+    inp.addEventListener("input", () => {
+      if (inp.dataset.pct) inp.value = inp.value.replace(/[^\d,]/g, "");
+      else { const d = inp.value.replace(/\D/g, "").replace(/^0+/, "").slice(0, 11); inp.value = d ? formatarValor(Number(d) / 100) : ""; }
+      simularEmpresa();
+    });
+  });
+  simularEmpresa();
+  $("moSalvar").disabled = false; $("moSalvar").textContent = "Salvar";
+  $("moSalvar").onclick = confirmarAjusteEmpresa;
+}
+function lerAjusteEmpresa() {
+  const g = id => { const el = $("ea_" + id); return el.dataset.pct ? (Number(el.value.replace(",", ".")) || 0) : (paraNumero(el.value || "0") || 0); };
+  const o = {}; ["sal", "bon", "aliq", "inss", "irpl", "seg", "cont", "irrf", "plD", "plL", "pctD", "teto"].forEach(k => o[k] = g(k));
+  return o;
+}
+function simularEmpresa() {
+  const x = lerAjusteEmpresa(), fat = x.sal + x.bon;
+  const sub = fat - fat * x.aliq / 100 - x.inss - x.irpl - x.seg - x.irrf - x.cont;
+  const sobra = sub - x.plD - x.plL;
+  const dD = Math.min(x.teto, Math.max(0, sobra * x.pctD / 100)), dL = Math.max(0, sobra * (100 - x.pctD) / 100);
+  $("eaSim").innerHTML = `Estimativa de ${serialParaMes(empAj.C)}: impostos ${brl0(fat * x.aliq / 100)} · sobra para dividendos ${brl0(sobra)}<br>
+    <b>Dudu</b>: ${brl0(x.plD)} pró-labore + ${brl0(dD)} dividendos = ${brl0(x.plD + dD)}<br>
+    <b>Luana</b>: ${brl0(x.plL)} pró-labore + ${brl0(dL)} dividendos = ${brl0(x.plL + dL)}<br>
+    <small>${(100 - x.pctD).toLocaleString("pt-BR")}% para a Luana. A planilha recalcula o valor exato (adicional de dividendos e saldo da empresa).</small>`;
+}
+const NOMES_EMP = { sal: "Salário", bon: "Bônus no mês", aliq: "Alíquota DAS", inss: "INSS", irpl: "IR pró-labore", seg: "Seguro saúde", cont: "Contadora",
+  irrf: "IRRF dividendos no mês", plD: "Pró-labore Dudu", plL: "Pró-labore Luana", pctD: "% dividendos Dudu", teto: "Teto dividendos Dudu" };
+function confirmarAjusteEmpresa() {
+  const novo = lerAjusteEmpresa(), a = empAj.atual;
+  const mud = Object.keys(novo).filter(k => Math.abs(novo[k] - a[k]) > 0.004);
+  if (!mud.length) return aviso("Nada mudou.", "erro");
+  const fmt = (k, v) => ["aliq", "pctD"].includes(k) ? v.toLocaleString("pt-BR") + "%" : brl(v);
+  const so = k => ["bon", "irrf"].includes(k);
+  const txt = serialParaMes(empAj.C);
+  $("moTitulo").textContent = "Confirmar ajustes da empresa";
+  const corpoAnt = $("moCorpo").innerHTML;
+  $("moCorpo").innerHTML = `<div style="font-size:.9rem">Vai mudar na aba Empresa:</div>
+    <div class="prevLista">${mud.map(k => `<div><span>${NOMES_EMP[k]}${so(k) ? ` (só ${txt})` : ` (de ${txt} em diante)`}</span><span>${fmt(k, a[k])} → <b>${fmt(k, novo[k])}</b></span></div>`).join("")}</div>
+    <small>Os meses antes de ${txt} não mudam.</small>`;
+  $("moSalvar").textContent = "Confirmar";
+  $("moSalvar").onclick = () => salvarAjusteEmpresa(novo, mud);
+}
+async function salvarAjusteEmpresa(novo, mud) {
+  const b = $("moSalvar"); b.disabled = true; b.textContent = "Salvando…";
+  try {
+    const ms = empAj.meses.filter(m => m.serial >= empAj.C), c0 = ms[0].c, cN = ms[ms.length - 1].c;
+    const L = colunaLetra, faixa = row => `${L(c0)}${row}:${L(cN)}${row}`;
+    const patch = (end, formulas) => graph(`${urlAba("Empresa")}/range(address='${end}')`, { method: "PATCH", body: JSON.stringify({ formulas }) });
+    // valores que se repetem: 1º mês com o número, os seguintes "= mês anterior"
+    const repete = (row, v) => patch(faixa(row), [ms.map((m, i) => i === 0 ? v : `=${L(m.c - 1)}${row}`)]);
+    if (mud.includes("sal")) await repete(EMP.R.sal, novo.sal);
+    if (mud.includes("inss")) await repete(EMP.R.inss, -novo.inss);
+    if (mud.includes("irpl")) await repete(EMP.R.irpl, -novo.irpl);
+    if (mud.includes("seg")) await repete(EMP.R.seg, -novo.seg);
+    if (mud.includes("plD")) await repete(EMP.R.plD, novo.plD);
+    if (mud.includes("plL")) await repete(EMP.R.plL, novo.plL);
+    if (mud.includes("bon")) await patch(`${L(c0)}${EMP.R.bon}`, [[novo.bon]]);
+    if (mud.includes("irrf")) await patch(`${L(c0)}${EMP.R.irrf}`, [[-novo.irrf]]);
+    const premissas = ["aliq", "pctD", "teto", "cont"].filter(k => mud.includes(k));
+    if (premissas.length) {
+      // linhas de premissas por mês (33–37): valor novo nos meses da competência em diante
+      const val = { aliq: novo.aliq / 100, pctD: novo.pctD / 100, teto: novo.teto, cont: novo.cont };
+      const lin = k => ms.map(m => premissas.includes(k) ? val[k] : premissaEmp(m, k));
+      await graph(`${urlAba("Empresa")}/range(address='A${EMP.P.cab}:B${EMP.P.cont}')`, { method: "PATCH", body: JSON.stringify({ values: [
+        ["PREMISSAS POR MÊS (ajustadas pelo app)", "Vale a partir do mês em que aparecem; antes disso, aba Config"],
+        ["Alíquota impostos empresa", "Premissa"], ["Participação dividendos Dudu", "Premissa"], ["Participação dividendos Luana", "= 1 − Dudu"],
+        ["Teto mensal dividendos Dudu", "Premissa"], ["Contadora (mensal)", "Premissa"]] }) });
+      await patch(faixa(EMP.P.aliq), [lin("aliq")]);
+      await patch(faixa(EMP.P.pctD), [lin("pctD")]);
+      await patch(faixa(EMP.P.pctL), [ms.map(m => `=1-${L(m.c)}${EMP.P.pctD}`)]);
+      await patch(faixa(EMP.P.teto), [lin("teto")]);
+      await patch(faixa(EMP.P.cont), [lin("cont")]);
+      // fórmulas da competência em diante passam a usar as premissas do próprio mês
+      const mapa = { aliq: EMP.P.aliq, pctD: EMP.P.pctD, pctL: EMP.P.pctL, teto: EMP.P.teto, cont: EMP.P.cont };
+      for (const row of [EMP.R.imp, EMP.R.cont, EMP.R.dif, EMP.R.divD, EMP.R.adD, EMP.R.divL]) {
+        // só as fórmulas que usam a Config mudam; o resto fica como está (null = não altera)
+        const linha = ms.map(m => {
+          const f = String(empAj.f[row - 1][m.c] ?? "");
+          if (!f.startsWith("=") || !f.includes("Config!$B$")) return null;
+          return Object.entries(CFG_REF).reduce((acc, [ref, k]) => acc.split(ref).join(`${L(m.c)}$${mapa[k]}`), f);
+        });
+        if (linha.some(f => f !== null)) await patch(faixa(row), [linha]);
+      }
+    }
+    fecharModalOrc(); invalidarVisoes();
+    aviso(`✅ Empresa ajustada a partir de ${serialParaMes(empAj.C)}.`);
+    prev.pessoa = "Empresa"; carregarEmpresa();
+  } catch (e) { b.disabled = false; b.textContent = "Confirmar"; aviso("Não consegui salvar: " + e.message, "erro"); }
 }
 
 // ---------- fechar mês (Config!B14 = Último mês realizado) ----------
