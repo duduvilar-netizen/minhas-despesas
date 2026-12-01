@@ -146,6 +146,19 @@
   .filtroAtivo { display:flex; align-items:center; justify-content:space-between; gap:8px; background:#e8f1fb; color:var(--cor); border-radius:8px; padding:8px 10px; margin:8px 0 4px; font-size:.85rem; font-weight:600; }
   .filtroAtivo button { width:auto; margin:0; padding:6px 10px; font-size:.8rem; background:var(--cor); }
   .vista { display:none; } .vista.ativa { display:block; }
+  /* orçado × realizado */
+  .cmpLinha { padding:9px 0; border-bottom:1px solid #eee; cursor:pointer; }
+  .cmpLinha:last-child { border-bottom:0; }
+  .cmpTopo { display:flex; justify-content:space-between; gap:8px; font-size:.9rem; }
+  .cmpTopo .n { font-weight:600; flex:1; min-width:0; } .cmpTopo .v { white-space:nowrap; font-weight:700; }
+  .cmpSub { display:flex; justify-content:space-between; gap:8px; font-size:.74rem; color:#666; margin-top:2px; }
+  .barra { position:relative; height:8px; background:#e9edf2; border-radius:99px; margin-top:5px; overflow:hidden; }
+  .barra i { position:absolute; left:0; top:0; bottom:0; border-radius:99px; background:var(--ok); }
+  .barra i.at { background:#e0a100; } .barra i.est { background:var(--erro); }
+  .barra b { position:absolute; top:-2px; bottom:-2px; width:2px; background:#333; opacity:.55; }
+  .stat { font-size:.68rem; font-weight:700; border-radius:4px; padding:1px 6px; }
+  .stat.ok { background:#e6f4ea; color:#1e7b34; } .stat.at { background:#fff4e0; color:#a15c00; } .stat.est { background:#fde8e8; color:#c62828; } .stat.fec { background:#eee; color:#666; }
+  .cmpItens { padding:4px 0 2px 8px; }
   /* chips de mês */
   .chips { display:flex; gap:8px; overflow-x:auto; padding:2px 0 6px; scrollbar-width:none; -webkit-overflow-scrolling:touch; }
   .chips::-webkit-scrollbar { display:none; }
@@ -315,6 +328,14 @@
     <div id="adConteudo"><div class="card carregando">Entre na conta para ver.</div></div>
   </section>
 
+  <section class="vista" id="vComp">
+    <div class="card">
+      <div class="seg" id="compPessoa"></div>
+      <div class="chips" id="compMeses" style="margin-top:12px"></div>
+    </div>
+    <div id="compConteudo"><div class="card carregando">Entre na conta para ver.</div></div>
+  </section>
+
   <section class="vista" id="vOrc">
     <div class="card">
       <label style="margin-top:0">Alterações valem a partir da competência</label>
@@ -366,10 +387,11 @@
   <button type="button" data-v="vFat"><span>💳</span>Faturas dos cartões</button>
   <button type="button" data-v="vAluRec"><span>🏢</span>Aluguel SP – receitas</button>
   <button type="button" data-v="vAluDesp"><span>🏠</span>Moradia Recife – despesas</button>
+  <button type="button" data-v="vComp"><span>📊</span>Orçado × Realizado</button>
   <button type="button" data-v="vOrc"><span>🗂️</span>Orçamento</button>
   <button type="button" data-v="vImp"><span>📥</span>Importar lançamentos</button>
   <button type="button" data-v="cfg"><span>⚙️</span>Configurações</button>
-  <div id="versaoApp" style="font-size:.7rem;color:#999;text-align:center;padding:6px 0 2px">Versão 01/12 · 06h10</div>
+  <div id="versaoApp" style="font-size:.7rem;color:#999;text-align:center;padding:6px 0 2px">Versão 01/12 · 06h40</div>
 </nav>
 
 <div id="modalDet" role="dialog" aria-modal="true">
@@ -1139,13 +1161,14 @@ function abrirAba(id) {
   document.querySelectorAll(".vista").forEach(v => v.classList.toggle("ativa", v.id === id));
   document.querySelectorAll("#menu button").forEach(b => b.classList.toggle("ativa", b.dataset.v === id));
   $("cfgBox").style.display = id === "vLancar" ? "" : "none";
-  const t = { vLancar: null, vPrev: "📈 Previsão", vFat: "💳 Faturas", vImp: "📥 Importar", vAluRec: "🏢 Aluguel SP", vAluDesp: "🏠 Moradia Recife", vOrc: "🗂️ Orçamento" }[id];
+  const t = { vLancar: null, vPrev: "📈 Previsão", vFat: "💳 Faturas", vImp: "📥 Importar", vAluRec: "🏢 Aluguel SP", vAluDesp: "🏠 Moradia Recife", vOrc: "🗂️ Orçamento", vComp: "📊 Orçado × Realizado" }[id];
   if (t) { $("titulo").textContent = t; $("topo").className = ""; } else atualizarTipo();
   window.scrollTo(0, 0);
   if (!conta) return;
   if (id === "vPrev" && !prev.carregado) carregarPrevisao();
   if (id === "vFat" && !fat.carregado) carregarFaturas();
   if (id === "vOrc") abrirOrcamento();
+  if (id === "vComp") abrirComparativo();
   if (id === "vAluRec") abrirTelaOrc("rec");
   if (id === "vAluDesp") abrirTelaOrc("desp");
 }
@@ -3177,6 +3200,138 @@ async function salvarAjusteEmpresa(novo, mud) {
     aviso(`✅ Empresa ajustada a partir de ${serialParaMes(empAj.C)}.`);
     prev.pessoa = "Empresa"; carregarEmpresa();
   } catch (e) { b.disabled = false; b.textContent = "Confirmar"; aviso("Não consegui salvar: " + e.message, "erro"); }
+}
+
+
+// ===================================================================
+// ORÇADO × REALIZADO (por competência: compra no mês em que foi feita)
+// ===================================================================
+const CMP = { pessoa: "Casal", mes: null, aberta: null };
+(function () {
+  const box = $("compPessoa");
+  ["Casal", ...cfg.pessoas].forEach(p => {
+    const l = document.createElement("label");
+    l.innerHTML = '<input type="radio" name="cmpP">'; l.firstChild.value = p;
+    l.firstChild.checked = p === CMP.pessoa; l.append(p); box.appendChild(l);
+    l.firstChild.onchange = () => { CMP.pessoa = p; desenharComparativo(); };
+  });
+})();
+const serialHoje = () => { const h = new Date(); return Math.round((Date.UTC(h.getFullYear(), h.getMonth(), 1) - Date.UTC(1899, 11, 30)) / 86400000); };
+
+async function abrirComparativo() {
+  const alvo = $("compConteudo");
+  if (!conta) { alvo.innerHTML = '<div class="card carregando">Entre na conta para ver.</div>'; return; }
+  alvo.innerHTML = '<div class="card carregando">Juntando orçamento e lançamentos…</div>';
+  try {
+    if (!fat.base) await carregarBaseFaturas();
+    await carregarOrcCompleto(); // sempre lê o Orçamento atualizado
+    const hoje = serialHoje();
+    if (!CMP.mes) CMP.mes = OB.meses.some(m => m.serial === hoje) ? hoje : OB.meses[OB.meses.length - 1].serial;
+    desenharComparativo();
+  } catch (e) { erroNoCard(alvo, e); }
+}
+
+function dadosComparativo(m) {
+  const dono = l => (LISTAS.contas.find(c => normal(c[0]) === normal(l.conta)) || [])[2] || l.pessoa;
+  const daPessoa = p => CMP.pessoa === "Casal" || p === CMP.pessoa || (!cfg.pessoas.includes(p) && CMP.pessoa === "Casal");
+  // orçado por categoria: Variáveis e recorrentes do cartão (as fixas entram direto pelo valor do Orçamento)
+  const cats = {};
+  const mm = OB.meses.find(x => x.serial === m);
+  OB.linhas.filter(L => L.tipo0 === "Despesa" && (L.grupo === "Variáveis" || L.grupo === "Fixas – Recorrentes" || (L.tipo === "Recorrente" && ehCartao(L.meio))))
+    .forEach(L => {
+      if (!daPessoa(L.pessoa)) return;
+      const cartao = L.tipo === "Recorrente" && ehCartao(L.meio);
+      // recorrente no cartão: a compra do mês m é paga na fatura de m+1
+      const v = cartao ? valorLinhaMes(L, addMes(m, 1)) : (mm ? Number(OB.v[L.row][mm.col]) || 0 : 0);
+      const c = (cats[normal(L.cat)] ||= { nome: L.cat, orc: 0, real: 0, itens: [], linhas: [], grupo: cartao ? "Recorrentes no cartão" : "Variáveis" });
+      c.orc += v; if (v) c.linhas.push({ nome: L.linha, v, meio: L.meio });
+    });
+  // realizado: compras feitas no mês (competência), pagas pelas contas da pessoa
+  fat.base.linhas.forEach(l => {
+    if (l.comp !== m || l.tipo === "Receita" || l.tipo === "Transferência" || l.tipo === "Investimento") return;
+    if (!daPessoa(dono(l))) return;
+    const c = cats[normal(l.cat)]; if (!c) return; // só categorias com orçamento
+    c.real += l.val; c.itens.push(l);
+  });
+  return Object.values(cats).filter(c => Math.abs(c.orc) >= 0.005 || Math.abs(c.real) >= 0.005);
+}
+
+function desenharComparativo() {
+  const chips = $("compMeses"); chips.innerHTML = "";
+  const hoje = serialHoje(), fech = OB.fech && typeof OB.fech[1] === "number" ? Math.round(OB.fech[1]) : null;
+  OB.meses.filter(x => x.serial <= addMes(hoje, 2)).forEach(x => {
+    const b = document.createElement("button"); b.type = "button"; b.className = "chip" + (x.serial === CMP.mes ? " ativo" : "");
+    b.textContent = x.txt; b.onclick = () => { CMP.mes = x.serial; CMP.aberta = null; desenharComparativo(); }; chips.appendChild(b);
+  });
+  chips.querySelector(".ativo")?.scrollIntoView({ inline: "center", block: "nearest" });
+  const m = CMP.mes, alvo = $("compConteudo"); alvo.innerHTML = "";
+  const fechado = fech !== null && m <= fech, corrente = m === hoje, futuro = m > hoje;
+  // ritmo do mês corrente: quanto do mês já passou
+  const h = new Date(), diasMes = new Date(h.getFullYear(), h.getMonth() + 1, 0).getDate(), fr = corrente ? h.getDate() / diasMes : (futuro ? 0 : 1);
+  const lista = dadosComparativo(m);
+  const tot = lista.reduce((a, c) => ({ orc: a.orc + c.orc, real: a.real + c.real }), { orc: 0, real: 0 });
+  const status = (orc, real) => {
+    if (real > orc + 0.005) return ["est", "Estourou"];
+    if (fechado || !corrente) return orc > 0 && real / orc >= 0.9 ? ["at", "No limite"] : ["ok", fechado ? "Dentro" : "OK"];
+    if (orc > 0 && real / orc > fr + 0.1) return ["at", "Acima do ritmo"];
+    return ["ok", "No ritmo"];
+  };
+  const r = document.createElement("div"); r.className = "card";
+  const [sc, st] = status(tot.orc, tot.real), pct = tot.orc ? tot.real / tot.orc : 0;
+  r.innerHTML = `<h2 style="display:flex;justify-content:space-between;align-items:center">${serialParaMes(m)} · ${CMP.pessoa}
+      <span class="stat ${fechado ? "fec" : sc}">${fechado ? "🔒 Mês fechado" : corrente ? `Dia ${h.getDate()} de ${diasMes}` : futuro ? "Ainda não começou" : "Aberto"}</span></h2>
+    <div class="grade">
+      <div class="kpi destaque"><div class="r">${tot.real > tot.orc ? "Estourou" : fechado ? "Sobrou do orçamento" : "Ainda pode gastar"}</div><div class="n">${brl(Math.abs(tot.orc - tot.real))}</div></div>
+      <div class="kpi"><div class="r">Orçado</div><div class="n">${brl(tot.orc)}</div></div>
+      <div class="kpi"><div class="r">Realizado</div><div class="n ${tot.real > tot.orc ? "neg" : ""}">${brl(tot.real)} <small style="font-weight:400">(${Math.round(pct * 100)}%)</small></div></div>
+    </div>
+    ${corrente ? `<small>Passou ${Math.round(fr * 100)}% do mês. A marca preta em cada barra mostra até onde o gasto deveria ir hoje para fechar no orçado.</small>` : ""}
+    <small style="display:block;margin-top:4px">Compras pela data em que foram feitas (as do cartão contam no mês da compra, não da fatura). Despesas fixas entram pelo valor do Orçamento e não aparecem aqui.</small>`;
+  alvo.appendChild(r);
+  ["Variáveis", "Recorrentes no cartão"].forEach(g => {
+    const cs = lista.filter(c => c.grupo === g).sort((a, b) => (b.real - b.orc) - (a.real - a.orc));
+    if (!cs.length) return;
+    const card = document.createElement("div"); card.className = "card";
+    const tg = cs.reduce((a, c) => ({ orc: a.orc + c.orc, real: a.real + c.real }), { orc: 0, real: 0 });
+    card.innerHTML = `<div style="display:flex;justify-content:space-between"><h2>${g}</h2><b>${brl0(tg.real)} / ${brl0(tg.orc)}</b></div>`;
+    cs.forEach(c => {
+      const [cl, tx] = status(c.orc, c.real), p = c.orc > 0 ? c.real / c.orc : (c.real > 0 ? 9 : 0);
+      const el = document.createElement("div"); el.className = "cmpLinha";
+      el.innerHTML = `<div class="cmpTopo"><span class="n"></span><span class="v"></span></div>
+        <div class="barra"><i class="${cl === "ok" ? "" : cl}" style="width:${Math.min(100, p * 100)}%"></i>${corrente && c.orc > 0 ? `<b style="left:${Math.min(99, fr * 100)}%"></b>` : ""}</div>
+        <div class="cmpSub"><span><span class="stat ${cl}">${tx}</span> ${Math.round(p * 100)}% · ${c.itens.length} lançamento${c.itens.length === 1 ? "" : "s"}</span><span></span></div>
+        <div class="cmpItens" style="display:none"></div>`;
+      el.querySelector(".n").textContent = c.nome;
+      el.querySelector(".v").textContent = `${brl(c.real)} / ${brl(c.orc)}`;
+      const resta = c.orc - c.real;
+      el.querySelector(".cmpSub > span:last-child").textContent = resta >= 0 ? (fechado ? `sobrou ${brl(resta)}` : `resta ${brl(resta)}`) : `passou ${brl(-resta)}`;
+      const box = el.querySelector(".cmpItens");
+      const abrir = () => {
+        box.innerHTML = "";
+        if (c.linhas.length > 1 || (c.linhas[0] && c.linhas[0].nome !== c.nome)) c.linhas.forEach(x => {
+          const it = document.createElement("div"); it.className = "itemCat prev"; it.style.cursor = "default";
+          it.innerHTML = '<span><span class="d"></span><small></small></span><b></b>';
+          it.querySelector(".d").textContent = "Orçado: " + x.nome; it.querySelector("small").textContent = x.meio || "";
+          it.querySelector("b").textContent = brl(x.v); box.appendChild(it);
+        });
+        c.itens.sort((a, b) => b.val - a.val).forEach(l => {
+          const it = document.createElement("div"); it.className = "itemCat";
+          it.innerHTML = '<span><span class="d"></span><small></small></span><b></b>';
+          it.querySelector(".d").textContent = l.desc;
+          it.querySelector("small").textContent = [l.conta || l.forma, l.pessoa && CMP.pessoa !== l.pessoa ? "usado por " + l.pessoa : ""].filter(Boolean).join(" · ");
+          it.querySelector("b").textContent = brl(l.val);
+          it.onclick = ev => { ev.stopPropagation(); detalheDaFatura({ bruto: l, desc: l.desc, val: l.val }); };
+          box.appendChild(it);
+        });
+        if (!box.children.length) box.innerHTML = '<div class="itemCat" style="cursor:default">Nenhum lançamento neste mês.</div>';
+      };
+      el.onclick = () => { const vis = box.style.display === "none"; box.style.display = vis ? "" : "none"; if (vis) abrir(); CMP.aberta = vis ? c.nome : null; };
+      if (CMP.aberta === c.nome) { box.style.display = ""; abrir(); }
+      card.appendChild(el);
+    });
+    alvo.appendChild(card);
+  });
+  if (!lista.length) alvo.insertAdjacentHTML("beforeend", '<div class="card carregando">Sem orçamento nem lançamentos neste mês.</div>');
 }
 
 // ---------- fechar mês (Config!B14 = Último mês realizado) ----------
