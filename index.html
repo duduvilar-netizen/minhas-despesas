@@ -369,6 +369,7 @@
   <button type="button" data-v="vOrc"><span>🗂️</span>Orçamento</button>
   <button type="button" data-v="vImp"><span>📥</span>Importar lançamentos</button>
   <button type="button" data-v="cfg"><span>⚙️</span>Configurações</button>
+  <div id="versaoApp" style="font-size:.7rem;color:#999;text-align:center;padding:6px 0 2px">Versão 30/11 · 23h20</div>
 </nav>
 
 <div id="modalDet" role="dialog" aria-modal="true">
@@ -2952,9 +2953,8 @@ async function detalheCategoria(box, cat, total, mesTxt, pessoa) {
 // Premissas por mês ficam nas linhas 33–37 da aba Empresa; os meses
 // anteriores continuam usando a aba Config e não mudam.
 // ===================================================================
-const EMP = { R: { sal: 4, bon: 5, imp: 7, inss: 8, irpl: 9, seg: 10, irrf: 11, cont: 12, plD: 15, plL: 16, dif: 18, divD: 19, adD: 20, divL: 21 },
-  P: { cab: 32, aliq: 33, pctD: 34, pctL: 35, teto: 36, cont: 37 } };
-const CFG_REF = { "Config!$B$4": "aliq", "Config!$B$5": "pctD", "Config!$B$6": "pctL", "Config!$B$7": "teto", "Config!$B$8": "cont" };
+const EMP = { R: { sal: 4, bon: 5, imp: 7, inss: 8, irpl: 9, seg: 10, irrf: 11, cont: 12, sub: 13, plD: 15, plL: 16, sobra: 17, dif: 18, divD: 19, adD: 20, divL: 21, saldo: 22 },
+  P: { cab: 32, aliq: 33, pctD: 34, pctL: 35, teto: 36, cont: 37, dasFat: 38, dasPrem: 39 } };
 let empAj = null;
 
 async function abrirAjusteEmpresa() {
@@ -2971,49 +2971,60 @@ async function abrirAjusteEmpresa() {
     const meses = [];
     r.values[iCab].forEach((x, c) => { if (c >= 2 && typeof x === "number") meses.push({ c, serial: Math.round(x), txt: serialParaMes(x) }); });
     const conf = { aliq: num(cfgV.values[0][1]), pctD: num(cfgV.values[1][1]), pctL: num(cfgV.values[2][1]), teto: num(cfgV.values[3][1]), cont: num(cfgV.values[4][1]) };
-    // último mês realizado → competência padrão = mês seguinte
     let ult = null; try { ult = (await graph(`${urlAba("Config")}/range(address='B14')?$select=values`)).values[0][0]; } catch {}
     empAj = { v: r.values, f: r.formulas, meses, conf };
     const padrao = typeof ult === "number" ? addMes(Math.round(ult), 1) : meses[meses.length - 1].serial;
     desenharAjusteEmpresa(meses.some(m => m.serial === padrao) ? padrao : meses[meses.length - 1].serial);
   } catch (e) { $("moCorpo").innerHTML = ""; const d = document.createElement("div"); d.textContent = "Não consegui ler a aba Empresa: " + e.message; $("moCorpo").appendChild(d); }
 }
-// valor efetivo de uma premissa num mês (linha de premissas do app, se o mês já usa; senão a Config)
+const fE = (row, c) => String((empAj.f[row - 1] || [])[c] ?? "");
+const vE = (row, c) => num((empAj.v[row - 1] || [])[c]);
+const novoEsquema = c => /\$?38\b/.test(fE(EMP.R.imp, c)); // mês já usa os dois DAS (faturamento + prêmio)
 function premissaEmp(m, chave) {
-  const fRow = empAj.f[EMP.R.imp - 1][m.c] || "";
-  const usaApp = /\$3[3-7]/.test(fRow) || /\$3[3-7]/.test(empAj.f[EMP.R.divD - 1][m.c] || "") || /\$3[3-7]/.test(empAj.f[EMP.R.cont - 1][m.c] || "");
-  const vApp = empAj.v[EMP.P[chave] - 1] ? empAj.v[EMP.P[chave] - 1][m.c] : "";
+  const vApp = (empAj.v[EMP.P[chave] - 1] || [])[m.c];
+  const usaApp = /\$3[3-7]\b/.test(fE(EMP.R.imp, m.c) + fE(EMP.R.divD, m.c) + fE(EMP.R.cont, m.c)) || novoEsquema(m.c);
   return usaApp && typeof vApp === "number" ? vApp : empAj.conf[chave];
 }
 function desenharAjusteEmpresa(C) {
-  const m = empAj.meses.find(x => x.serial === C), V = (row) => num(empAj.v[row - 1][m.c]);
+  const i = empAj.meses.findIndex(x => x.serial === C), m = empAj.meses[i], prox = empAj.meses[i + 1], ant = empAj.meses[i - 1];
+  const V = row => vE(row, m.c);
+  const aliq = premissaEmp(m, "aliq");
+  // DAS do faturamento deste mês e do prêmio deste mês (pago no mês seguinte)
+  const novo = novoEsquema(m.c);
+  const dasFat = novo ? vE(EMP.P.dasFat, m.c) : Math.round(V(EMP.R.sal) * aliq * 100) / 100;
+  const dasPrem = prox && novoEsquema(prox.c) ? vE(EMP.P.dasPrem, prox.c) : Math.round(V(EMP.R.bon) * aliq * 100) / 100;
+  const dasAnt = novo ? vE(EMP.P.dasPrem, m.c) : (ant && !fE(EMP.R.imp, ant.c).includes(colunaLetra(ant.c) + "6") ? Math.round(vE(EMP.R.bon, ant.c) * premissaEmp(ant, "aliq") * 100) / 100 : 0);
   const atual = {
-    sal: V(EMP.R.sal), bon: V(EMP.R.bon), aliq: premissaEmp(m, "aliq") * 100, inss: -V(EMP.R.inss), irpl: -V(EMP.R.irpl),
+    sal: V(EMP.R.sal), bon: V(EMP.R.bon), aliq: aliq * 100, dasFat, dasPrem, inss: -V(EMP.R.inss), irpl: -V(EMP.R.irpl),
     seg: -V(EMP.R.seg), irrf: -V(EMP.R.irrf), cont: premissaEmp(m, "cont"), plD: V(EMP.R.plD), plL: V(EMP.R.plL),
-    pctD: premissaEmp(m, "pctD") * 100, teto: premissaEmp(m, "teto"), das: -V(EMP.R.imp)
+    pctD: premissaEmp(m, "pctD") * 100, teto: premissaEmp(m, "teto")
   };
-  const fImp = String(empAj.f[EMP.R.imp - 1][m.c] ?? "");
-  empAj.dasManualAntes = !fImp.startsWith("="); // DAS digitado à mão neste mês
-  empAj.dasManual = empAj.dasManualAntes;
-  empAj.C = C; empAj.atual = atual;
+  empAj.C = C; empAj.i = i; empAj.atual = atual; empAj.dasAnt = dasAnt;
+  empAj.manual = {
+    dasFat: novo && !fE(EMP.P.dasFat, m.c).startsWith("="),
+    dasPrem: !!prox && novoEsquema(prox.c) && !fE(EMP.P.dasPrem, prox.c).startsWith("=")
+  };
+  empAj.manualAntes = { ...empAj.manual };
   const campo = (id, rot, val, pct, dica) => `<label for="ea_${id}">${rot}</label>
-    <div class="valorBox"><span>${pct ? "%" : "R$"}</span><input id="ea_${id}" data-pct="${pct ? 1 : ""}" inputmode="decimal" style="text-align:right;padding-left:40px" value="${pct ? String(Math.round(val * 100) / 100).replace(".", ",") : formatarValor(val)}"></div>${dica ? `<small>${dica}</small>` : ""}`;
+    <div class="valorBox"><span>${pct ? "%" : "R$"}</span><input id="ea_${id}" data-pct="${pct ? 1 : ""}" inputmode="decimal" style="text-align:right;padding-left:40px" value="${pct ? String(Math.round(val * 100) / 100).replace(".", ",") : formatarValor(val)}"></div>${dica ? `<small${dica.startsWith("#") ? ` id="${dica.slice(1)}"` : ""}>${dica.startsWith("#") ? "" : dica}</small>` : ""}`;
+  const mTxt = m.txt, pTxt = prox ? prox.txt : "o mês seguinte";
   $("moTitulo").textContent = "Ajustar valores da empresa";
   $("moCorpo").innerHTML = `
     <label for="eaMes" style="margin-top:0">Vale a partir da competência</label><select id="eaMes"></select>
     <small>Os meses anteriores não mudam. Os valores mensais se repetem até dez/27 (ou até você ajustar de novo).</small>
     <h3 style="font-size:.95rem;margin:14px 0 0">Receita</h3>
     ${campo("sal", "Salário (faturamento mensal)", atual.sal)}
-    ${campo("bon", "Bônus / extras — só neste mês", atual.bon)}
+    ${campo("bon", `Prêmio / bônus — só em ${mTxt}`, atual.bon)}
     <h3 style="font-size:.95rem;margin:14px 0 0">Impostos e custos</h3>
-    ${campo("aliq", "Alíquota de impostos (DAS) sobre o faturamento", atual.aliq, true)}
-    ${campo("das", "Valor do DAS — só neste mês", atual.das)}
-    <small id="eaDasInfo"></small>
+    ${campo("aliq", "Alíquota de impostos (DAS)", atual.aliq, true)}
+    ${campo("dasFat", `DAS do faturamento — pago em ${mTxt}`, atual.dasFat, false, "#eaInfoFat")}
+    ${campo("dasPrem", `DAS do prêmio de ${mTxt} — pago em ${pTxt}`, atual.dasPrem, false, "#eaInfoPrem")}
+    <small style="display:block;margin-top:4px">Em ${mTxt} também sai o DAS do prêmio do mês anterior: <b>${brl(dasAnt)}</b>. Total de DAS pago em ${mTxt}: <b id="eaDasTot"></b>.</small>
     ${campo("inss", "INSS (mensal)", atual.inss)}
     ${campo("irpl", "IR do pró-labore (mensal)", atual.irpl)}
     ${campo("seg", "Seguro saúde (mensal)", atual.seg)}
     ${campo("cont", "Contadora (mensal)", atual.cont)}
-    ${campo("irrf", "IRRF sobre dividendos — só neste mês", atual.irrf)}
+    ${campo("irrf", `IRRF sobre dividendos — só em ${mTxt}`, atual.irrf)}
     <h3 style="font-size:.95rem;margin:14px 0 0">Sócios</h3>
     ${campo("plD", "Pró-labore Dudu", atual.plD)}
     ${campo("plL", "Pró-labore Luana", atual.plL)}
@@ -3024,7 +3035,8 @@ function desenharAjusteEmpresa(C) {
   sel.onchange = () => desenharAjusteEmpresa(Number(sel.value));
   document.querySelectorAll("#moCorpo input[id^=ea_]").forEach(inp => {
     inp.addEventListener("input", () => {
-      if (inp.id === "ea_das") empAj.dasManual = true;
+      if (inp.id === "ea_dasFat") empAj.manual.dasFat = true;
+      if (inp.id === "ea_dasPrem") empAj.manual.dasPrem = true;
       if (inp.dataset.pct) inp.value = inp.value.replace(/[^\d,]/g, "");
       else { const d = inp.value.replace(/\D/g, "").replace(/^0+/, "").slice(0, 11); inp.value = d ? formatarValor(Number(d) / 100) : ""; }
       simularEmpresa();
@@ -3036,44 +3048,52 @@ function desenharAjusteEmpresa(C) {
 }
 function lerAjusteEmpresa() {
   const g = id => { const el = $("ea_" + id); return el.dataset.pct ? (Number(el.value.replace(",", ".")) || 0) : (paraNumero(el.value || "0") || 0); };
-  const o = {}; ["sal", "bon", "aliq", "das", "inss", "irpl", "seg", "cont", "irrf", "plD", "plL", "pctD", "teto"].forEach(k => o[k] = g(k));
+  const o = {}; ["sal", "bon", "aliq", "dasFat", "dasPrem", "inss", "irpl", "seg", "cont", "irrf", "plD", "plL", "pctD", "teto"].forEach(k => o[k] = g(k));
   return o;
 }
-function dasCalculado(x) { return Math.round((x.sal + x.bon) * x.aliq) / 100; }
+const calcDAS = (base, aliq) => Math.round(base * aliq) / 100;
 function simularEmpresa() {
-  const x = lerAjusteEmpresa(), fat = x.sal + x.bon, calc = dasCalculado(x);
-  // sem valor digitado à mão, o DAS acompanha o cálculo
-  if (!empAj.dasManual) { $("ea_das").value = formatarValor(calc); x.das = calc; }
-  const info = $("eaDasInfo");
-  info.innerHTML = `Cálculo: faturamento ${brl(fat)} × ${x.aliq.toLocaleString("pt-BR")}% = <b>${brl(calc)}</b>` +
-    (empAj.dasManual && Math.abs(x.das - calc) > 0.004 ? ` · você digitou outro valor para este mês. <a href="#" id="eaDasVolta">Usar o cálculo</a>` : "");
-  const volta = $("eaDasVolta");
-  if (volta) volta.onclick = ev => { ev.preventDefault(); empAj.dasManual = false; simularEmpresa(); };
-  const sub = fat - x.das - x.inss - x.irpl - x.seg - x.irrf - x.cont;
-  const sobra = sub - x.plD - x.plL;
+  const x = lerAjusteEmpresa();
+  const cF = calcDAS(x.sal, x.aliq), cP = calcDAS(x.bon, x.aliq);
+  if (!empAj.manual.dasFat) { $("ea_dasFat").value = formatarValor(cF); x.dasFat = cF; }
+  if (!empAj.manual.dasPrem) { $("ea_dasPrem").value = formatarValor(cP); x.dasPrem = cP; }
+  const info = (id, base, calc, val, chave, rot) => {
+    $(id).innerHTML = `Cálculo: ${rot} ${brl(base)} × ${x.aliq.toLocaleString("pt-BR")}% = <b>${brl(calc)}</b>` +
+      (empAj.manual[chave] && Math.abs(val - calc) > 0.004 ? ` · valor digitado. <a href="#" data-k="${chave}">Usar o cálculo</a>` : "");
+    const a = $(id).querySelector("a"); if (a) a.onclick = ev => { ev.preventDefault(); empAj.manual[chave] = false; simularEmpresa(); };
+  };
+  info("eaInfoFat", x.sal, cF, x.dasFat, "dasFat", "salário");
+  info("eaInfoPrem", x.bon, cP, x.dasPrem, "dasPrem", "prêmio");
+  $("eaDasTot").textContent = brl(x.dasFat + empAj.dasAnt);
+  // sobra do mês: o DAS do prêmio deste mês fica reservado (diferido) e o do prêmio anterior já estava reservado
+  const fat = x.sal + x.bon;
+  const sobra = fat - x.dasFat - x.dasPrem - x.inss - x.irpl - x.seg - x.irrf - x.cont - x.plD - x.plL;
   const dD = Math.min(x.teto, Math.max(0, sobra * x.pctD / 100)), dL = Math.max(0, sobra * (100 - x.pctD) / 100);
-  $("eaSim").innerHTML = `Estimativa de ${serialParaMes(empAj.C)}: DAS ${brl0(x.das)} · sobra para dividendos ${brl0(sobra)}<br>
+  $("eaSim").innerHTML = `Estimativa de ${serialParaMes(empAj.C)}: sobra para dividendos ${brl0(sobra)}${x.dasPrem ? ` (já reservando ${brl0(x.dasPrem)} do DAS do prêmio)` : ""}<br>
     <b>Dudu</b>: ${brl0(x.plD)} pró-labore + ${brl0(dD)} dividendos = ${brl0(x.plD + dD)}<br>
     <b>Luana</b>: ${brl0(x.plL)} pró-labore + ${brl0(dL)} dividendos = ${brl0(x.plL + dL)}<br>
     <small>${(100 - x.pctD).toLocaleString("pt-BR")}% para a Luana. A planilha recalcula o valor exato (adicional de dividendos e saldo da empresa).</small>`;
 }
-const NOMES_EMP = { das: "Valor do DAS no mês", sal: "Salário", bon: "Bônus no mês", aliq: "Alíquota DAS", inss: "INSS", irpl: "IR pró-labore", seg: "Seguro saúde", cont: "Contadora",
-  irrf: "IRRF dividendos no mês", plD: "Pró-labore Dudu", plL: "Pró-labore Luana", pctD: "% dividendos Dudu", teto: "Teto dividendos Dudu" };
+const NOMES_EMP = { sal: "Salário", bon: "Prêmio no mês", aliq: "Alíquota DAS", dasFat: "DAS do faturamento no mês", dasPrem: "DAS do prêmio (pago no mês seguinte)",
+  inss: "INSS", irpl: "IR pró-labore", seg: "Seguro saúde", cont: "Contadora", irrf: "IRRF dividendos no mês",
+  plD: "Pró-labore Dudu", plL: "Pró-labore Luana", pctD: "% dividendos Dudu", teto: "Teto dividendos Dudu" };
 function confirmarAjusteEmpresa() {
   const novo = lerAjusteEmpresa(), a = empAj.atual;
-  const calc = dasCalculado(novo);
-  const mud = Object.keys(novo).filter(k => k !== "das" && Math.abs(novo[k] - a[k]) > 0.004);
-  empAj.dasAcao = null;
-  if (empAj.dasManual && Math.abs(novo.das - calc) > 0.004 && (Math.abs(novo.das - a.das) > 0.004 || mud.length)) { empAj.dasAcao = "fixo"; mud.push("das"); }
-  else if (!empAj.dasManual && empAj.dasManualAntes) { empAj.dasAcao = "calculo"; mud.push("das"); novo.das = calc; }
-  if (!mud.length) return aviso("Nada mudou.", "erro");
+  const mud = Object.keys(novo).filter(k => !["dasFat", "dasPrem"].includes(k) && Math.abs(novo[k] - a[k]) > 0.004);
+  // DAS: só conta como mudança se foi digitado à mão (diferente do cálculo) ou voltou ao cálculo
+  empAj.acao = {};
+  [["dasFat", calcDAS(novo.sal, novo.aliq)], ["dasPrem", calcDAS(novo.bon, novo.aliq)]].forEach(([k, calc]) => {
+    if (empAj.manual[k] && Math.abs(novo[k] - calc) > 0.004) { empAj.acao[k] = "fixo"; if (Math.abs(novo[k] - a[k]) > 0.004 || !empAj.manualAntes[k]) mud.push(k); }
+    else if (!empAj.manual[k] && empAj.manualAntes[k]) { empAj.acao[k] = "calculo"; novo[k] = calc; mud.push(k); }
+  });
+  if (!mud.length && novoEsquema(empAj.meses[empAj.i].c)) return aviso("Nada mudou.", "erro");
   const fmt = (k, v) => ["aliq", "pctD"].includes(k) ? v.toLocaleString("pt-BR") + "%" : brl(v);
-  const so = k => ["bon", "irrf", "das"].includes(k);
-  const txt = serialParaMes(empAj.C);
+  const txt = serialParaMes(empAj.C), prox = empAj.meses[empAj.i + 1];
+  const quando = k => k === "dasPrem" ? `(pago em ${prox ? prox.txt : "—"})` : ["bon", "irrf", "dasFat"].includes(k) ? `(só ${txt})` : `(de ${txt} em diante)`;
   $("moTitulo").textContent = "Confirmar ajustes da empresa";
-  const corpoAnt = $("moCorpo").innerHTML;
   $("moCorpo").innerHTML = `<div style="font-size:.9rem">Vai mudar na aba Empresa:</div>
-    <div class="prevLista">${mud.map(k => `<div><span>${NOMES_EMP[k]}${so(k) ? ` (só ${txt})` : ` (de ${txt} em diante)`}</span><span>${fmt(k, a[k])} → <b>${fmt(k, novo[k])}</b></span></div>`).join("")}</div>
+    <div class="prevLista">${mud.map(k => `<div><span>${NOMES_EMP[k]} ${quando(k)}</span><span>${fmt(k, a[k])} → <b>${fmt(k, novo[k])}</b></span></div>`).join("")}
+    ${novoEsquema(empAj.meses[empAj.i].c) ? "" : `<div><span>DAS separado: faturamento pago no mês e prêmio pago no mês seguinte (com reserva na sobra)</span><span>de ${txt} em diante</span></div>`}</div>
     <small>Os meses antes de ${txt} não mudam.</small>`;
   $("moSalvar").textContent = "Confirmar";
   $("moSalvar").onclick = () => salvarAjusteEmpresa(novo, mud);
@@ -3081,51 +3101,74 @@ function confirmarAjusteEmpresa() {
 async function salvarAjusteEmpresa(novo, mud) {
   const b = $("moSalvar"); b.disabled = true; b.textContent = "Salvando…";
   try {
-    const ms = empAj.meses.filter(m => m.serial >= empAj.C), c0 = ms[0].c, cN = ms[ms.length - 1].c;
+    const ms = empAj.meses.slice(empAj.i), c0 = ms[0].c, cN = ms[ms.length - 1].c;
     const L = colunaLetra, faixa = row => `${L(c0)}${row}:${L(cN)}${row}`;
     const patch = (end, formulas) => graph(`${urlAba("Empresa")}/range(address='${end}')`, { method: "PATCH", body: JSON.stringify({ formulas }) });
     // valores que se repetem: 1º mês com o número, os seguintes "= mês anterior"
     const repete = (row, v) => patch(faixa(row), [ms.map((m, i) => i === 0 ? v : `=${L(m.c - 1)}${row}`)]);
+    // valor só do mês: se o mês seguinte copiava este, passa a ser 0
+    const soMes = async (row, v) => {
+      await patch(`${L(c0)}${row}`, [[v]]);
+      if (ms[1] && fE(row, ms[1].c).replace(/\$/g, "") === `=${L(c0)}${row}`) await patch(`${L(ms[1].c)}${row}`, [[0]]);
+    };
     if (mud.includes("sal")) await repete(EMP.R.sal, novo.sal);
     if (mud.includes("inss")) await repete(EMP.R.inss, -novo.inss);
     if (mud.includes("irpl")) await repete(EMP.R.irpl, -novo.irpl);
     if (mud.includes("seg")) await repete(EMP.R.seg, -novo.seg);
     if (mud.includes("plD")) await repete(EMP.R.plD, novo.plD);
     if (mud.includes("plL")) await repete(EMP.R.plL, novo.plL);
-    if (mud.includes("bon")) await patch(`${L(c0)}${EMP.R.bon}`, [[novo.bon]]);
-    if (mud.includes("irrf")) await patch(`${L(c0)}${EMP.R.irrf}`, [[-novo.irrf]]);
-    const premissas = ["aliq", "pctD", "teto", "cont"].filter(k => mud.includes(k));
-    if (premissas.length) {
-      // linhas de premissas por mês (33–37): valor novo nos meses da competência em diante
-      const val = { aliq: novo.aliq / 100, pctD: novo.pctD / 100, teto: novo.teto, cont: novo.cont };
-      const lin = k => ms.map(m => premissas.includes(k) ? val[k] : premissaEmp(m, k));
-      await graph(`${urlAba("Empresa")}/range(address='A${EMP.P.cab}:B${EMP.P.cont}')`, { method: "PATCH", body: JSON.stringify({ values: [
-        ["PREMISSAS POR MÊS (ajustadas pelo app)", "Vale a partir do mês em que aparecem; antes disso, aba Config"],
-        ["Alíquota impostos empresa", "Premissa"], ["Participação dividendos Dudu", "Premissa"], ["Participação dividendos Luana", "= 1 − Dudu"],
-        ["Teto mensal dividendos Dudu", "Premissa"], ["Contadora (mensal)", "Premissa"]] }) });
-      await patch(faixa(EMP.P.aliq), [lin("aliq")]);
-      await patch(faixa(EMP.P.pctD), [lin("pctD")]);
-      await patch(faixa(EMP.P.pctL), [ms.map(m => `=1-${L(m.c)}${EMP.P.pctD}`)]);
-      await patch(faixa(EMP.P.teto), [lin("teto")]);
-      await patch(faixa(EMP.P.cont), [lin("cont")]);
-      // fórmulas da competência em diante passam a usar as premissas do próprio mês
-      const mapa = { aliq: EMP.P.aliq, pctD: EMP.P.pctD, pctL: EMP.P.pctL, teto: EMP.P.teto, cont: EMP.P.cont };
-      for (const row of [EMP.R.imp, EMP.R.cont, EMP.R.dif, EMP.R.divD, EMP.R.adD, EMP.R.divL]) {
-        // só as fórmulas que usam a Config mudam; o resto fica como está (null = não altera)
-        const linha = ms.map(m => {
-          const f = String(empAj.f[row - 1][m.c] ?? "");
-          if (!f.startsWith("=") || !f.includes("Config!$B$")) return null;
-          return Object.entries(CFG_REF).reduce((acc, [ref, k]) => acc.split(ref).join(`${L(m.c)}$${mapa[k]}`), f);
-        });
-        if (linha.some(f => f !== null)) await patch(faixa(row), [linha]);
+    if (mud.includes("bon")) await soMes(EMP.R.bon, novo.bon);
+    if (mud.includes("irrf")) await soMes(EMP.R.irrf, -novo.irrf);
+
+    // premissas por mês (33–37) da competência em diante
+    const val = { aliq: novo.aliq / 100, pctD: novo.pctD / 100, teto: novo.teto, cont: novo.cont };
+    const lin = k => ms.map(m => mud.includes(k) ? val[k] : premissaEmp(m, k));
+    const prem = { aliq: lin("aliq"), pctD: lin("pctD"), teto: lin("teto"), cont: lin("cont") };
+    await graph(`${urlAba("Empresa")}/range(address='A${EMP.P.cab}:B${EMP.P.dasPrem}')`, { method: "PATCH", body: JSON.stringify({ values: [
+      ["PREMISSAS POR MÊS (ajustadas pelo app)", "Vale a partir do mês em que aparecem; antes disso, aba Config"],
+      ["Alíquota impostos empresa", "Premissa"], ["Participação dividendos Dudu", "Premissa"], ["Participação dividendos Luana", "= 1 − Dudu"],
+      ["Teto mensal dividendos Dudu", "Premissa"], ["Contadora (mensal)", "Premissa"],
+      ["DAS do faturamento (pago no mês)", "Salário × alíquota (ou digitado)"],
+      ["DAS do prêmio (pago neste mês, sobre o prêmio do mês anterior)", "Prêmio anterior × alíquota (ou digitado)"]] }) });
+    await patch(faixa(EMP.P.aliq), [prem.aliq]);
+    await patch(faixa(EMP.P.pctD), [prem.pctD]);
+    await patch(faixa(EMP.P.pctL), [ms.map(m => `=1-${L(m.c)}$${EMP.P.pctD}`)]);
+    await patch(faixa(EMP.P.teto), [prem.teto]);
+    await patch(faixa(EMP.P.cont), [prem.cont]);
+
+    // DAS do faturamento (38): fórmula, salvo valores digitados que continuam valendo
+    const r38 = ms.map((m, i) => {
+      if (i === 0 && empAj.acao.dasFat === "fixo") return novo.dasFat;
+      if (i === 0 && empAj.acao.dasFat === "calculo") return `=${L(m.c)}4*${L(m.c)}$${EMP.P.aliq}`;
+      const f = fE(EMP.P.dasFat, m.c);
+      if (novoEsquema(m.c) && f && !f.startsWith("=")) return null; // digitado antes: mantém
+      if (!novoEsquema(m.c) && !fE(EMP.R.imp, m.c).startsWith("=") && fE(EMP.R.imp, m.c) !== "") return -vE(EMP.R.imp, m.c); // DAS digitado na versão anterior
+      return `=${L(m.c)}4*${L(m.c)}$${EMP.P.aliq}`;
+    });
+    // DAS do prêmio (39): prêmio do mês anterior × alíquota do mês anterior
+    const r39 = ms.map((m, i) => {
+      if (i === 1 && empAj.acao.dasPrem === "fixo") return novo.dasPrem;
+      if (i === 1 && empAj.acao.dasPrem === "calculo") return `=${L(m.c - 1)}5*${L(m.c - 1)}$${EMP.P.aliq}`;
+      const f = fE(EMP.P.dasPrem, m.c);
+      if (novoEsquema(m.c) && f && !f.startsWith("=")) return null;
+      if (i === 0 && !novoEsquema(m.c)) {
+        // 1º mês do novo jeito: se o mês anterior já pagou o DAS do próprio prêmio, não cobra de novo
+        const fAnt = fE(EMP.R.imp, m.c - 1);
+        if (fAnt.includes(`${L(m.c - 1)}6`) || !fAnt.startsWith("=")) return 0;
+        return `=${L(m.c - 1)}5*IF(ISNUMBER(${L(m.c - 1)}$${EMP.P.aliq}),${L(m.c - 1)}$${EMP.P.aliq},Config!$B$4)`;
       }
-    }
-    // DAS do mês: valor digitado (fica só neste mês) ou volta para a fórmula
-    if (empAj.dasAcao === "fixo") await patch(`${L(c0)}${EMP.R.imp}`, [[-novo.das]]);
-    if (empAj.dasAcao === "calculo") {
-      const usaApp = premissas.length || typeof (empAj.v[EMP.P.aliq - 1] || [])[c0] === "number";
-      await patch(`${L(c0)}${EMP.R.imp}`, [[`=-${L(c0)}6*${usaApp ? `${L(c0)}$${EMP.P.aliq}` : "Config!$B$4"}`]]);
-    }
+      return `=${L(m.c - 1)}5*${L(m.c - 1)}$${EMP.P.aliq}`;
+    });
+    await patch(faixa(EMP.P.dasFat), [r38]);
+    await patch(faixa(EMP.P.dasPrem), [r39]);
+    // no último mês não há "mês seguinte": a reserva usa o cálculo
+    const proxDas = (m, i) => ms[i + 1] ? `${L(ms[i + 1].c)}${EMP.P.dasPrem}` : `${L(m.c)}5*${L(m.c)}$${EMP.P.aliq}`;
+    await patch(faixa(EMP.R.imp), [ms.map(m => `=-(${L(m.c)}${EMP.P.dasFat}+${L(m.c)}${EMP.P.dasPrem})`)]);
+    await patch(faixa(EMP.R.cont), [ms.map(m => `=-${L(m.c)}$${EMP.P.cont}`)]);
+    await patch(faixa(EMP.R.dif), [ms.map((m, i) => `=${L(m.c)}${EMP.P.dasPrem}-${proxDas(m, i)}`)]);
+    await patch(faixa(EMP.R.divD), [ms.map(m => `=MIN(${L(m.c)}$${EMP.P.teto},MAX(0,(${L(m.c)}17+${L(m.c)}18)*${L(m.c)}$${EMP.P.pctD}))`)]);
+    await patch(faixa(EMP.R.adD), [ms.map(m => `=MAX(0,MIN(${L(m.c - 1)}22-${L(m.c)}${EMP.P.dasPrem},${L(m.c)}$${EMP.P.teto}-${L(m.c)}19))`)]);
+    await patch(faixa(EMP.R.divL), [ms.map(m => `=MAX(0,(${L(m.c)}17+${L(m.c)}18)*${L(m.c)}$${EMP.P.pctL})`)]);
     fecharModalOrc(); invalidarVisoes();
     aviso(`✅ Empresa ajustada a partir de ${serialParaMes(empAj.C)}.`);
     prev.pessoa = "Empresa"; carregarEmpresa();
