@@ -412,7 +412,7 @@
   <button type="button" data-v="vOrc"><span>🗂️</span>Orçamento</button>
   <button type="button" data-v="vImp"><span>📥</span>Importar lançamentos</button>
   <button type="button" data-v="cfg"><span>⚙️</span>Configurações</button>
-  <div id="versaoApp" style="font-size:.7rem;color:#999;text-align:center;padding:6px 0 2px">Versão 01/12 · 07h40</div>
+  <div id="versaoApp" style="font-size:.7rem;color:#999;text-align:center;padding:6px 0 2px">Versão 01/12 · 08h00</div>
 </nav>
 
 <div id="modalDet" role="dialog" aria-modal="true">
@@ -3364,18 +3364,29 @@ function desenharComparativo() {
 // Ações: quantidade editável (colunas AA:AC = ticker, quantidade, preço médio),
 // valor = quantidade × cotação do dia (brapi.dev). Ao fechar o mês, o valor fica travado.
 // ===================================================================
-const INV = { mes: null, d: null, cot: {}, cotHora: 0 };
+const INV = { mes: null, d: null, cot: {}, err: {}, cotHora: 0, pq: {}, ps: {} }; // pq/ps: edições ainda não salvas
 const INV_COL = { tk: 26, qt: 27, pm: 28 }; // AA, AB, AC (índice 0)
 async function cotacao(tk) {
   const c = INV.cot[tk];
   if (c && Date.now() - c.quando < 5 * 60000) return c;
-  const url = `https://brapi.dev/api/quote/${encodeURIComponent(tk)}${cfg.brapi ? "?token=" + encodeURIComponent(cfg.brapi) : ""}`;
-  const r = await fetch(url);
-  if (!r.ok) throw new Error(r.status === 401 || r.status === 403 ? "precisa do token da brapi.dev (Configurações)" : "cotação indisponível (" + r.status + ")");
-  const j = await r.json(), q = j.results && j.results[0];
-  if (!q || typeof q.regularMarketPrice !== "number") throw new Error("cotação não encontrada");
-  INV.cot[tk] = { preco: q.regularMarketPrice, hora: q.regularMarketTime ? new Date(q.regularMarketTime) : new Date(), var: q.regularMarketChangePercent, quando: Date.now() };
-  return INV.cot[tk];
+  // token pela URL (evita pedido extra do navegador); tenta a API nova e depois a antiga
+  const tok = cfg.brapi ? "token=" + encodeURIComponent(cfg.brapi) : "";
+  const urls = [`https://brapi.dev/api/v2/stocks/quote?symbols=${encodeURIComponent(tk)}${tok ? "&" + tok : ""}`,
+                `https://brapi.dev/api/quote/${encodeURIComponent(tk)}${tok ? "?" + tok : ""}`];
+  let ultimoErro = null;
+  for (const url of urls) {
+    try {
+      const r = await fetch(url);
+      if (!r.ok) { ultimoErro = new Error(r.status === 401 || r.status === 403 ? "precisa do token da brapi.dev (Configurações)" : r.status === 429 ? "limite de consultas da brapi.dev atingido" : "cotação indisponível (" + r.status + ")"); continue; }
+      const j = await r.json(), q0 = j.results && j.results[0], q = q0 && (q0.data || q0);
+      if (!q || typeof q.regularMarketPrice !== "number") { ultimoErro = new Error("cotação não encontrada"); continue; }
+      INV.cot[tk] = { preco: q.regularMarketPrice, hora: q.regularMarketTime ? new Date(q.regularMarketTime) : new Date(), var: q.regularMarketChangePercent, quando: Date.now() };
+      delete INV.err[tk];
+      return INV.cot[tk];
+    } catch (e) { ultimoErro = new Error(/load failed|failed to fetch|networkerror/i.test(e.message) ? "sem acesso à brapi.dev agora (internet ou bloqueio)" : e.message); }
+  }
+  INV.err[tk] = ultimoErro ? ultimoErro.message : "cotação indisponível";
+  throw ultimoErro || new Error("cotação indisponível");
 }
 async function lerInvest() {
   const r = await graph(`${urlAba("Investimentos")}/range(address='A1:AC28')?$select=values,formulas`);
@@ -3407,7 +3418,7 @@ async function abrirInvest() {
     await lerInvest();
     const hoje = serialHoje(), d = INV.d;
     if (!INV.mes) INV.mes = d.meses.some(m => m.serial === hoje) ? hoje : d.meses[d.meses.length - 1].serial;
-    await Promise.all(d.ativos.filter(a => a.acao).map(a => cotacao(a.tk).catch(e => { a.erro = e.message; })));
+    await Promise.all(d.ativos.filter(a => a.acao).map(a => cotacao(a.tk).catch(() => {})));
     await marcarAMercado();
     desenharInvest();
   } catch (e) { erroNoCard(alvo, e); }
@@ -3474,7 +3485,7 @@ function desenharInvest() {
     const c = document.createElement("div"); c.className = "card";
     c.innerHTML = `<h2>Ações</h2><small>A quantidade é sua; o preço vem da cotação do dia (brapi.dev).${fechado ? ` Em ${m.txt} vale o valor travado no fechamento.` : futuro ? " Nos meses futuros, a previsão parte do valor de hoje com o rendimento projetado." : ""}</small>`;
     acoes.forEach(a => {
-      const cot = INV.cot[a.tk], qt = a.qt ?? a.qtSugerida;
+      const cot = INV.cot[a.tk], qt = a.tk in INV.pq ? INV.pq[a.tk] : (a.qt ?? a.qtSugerida);
       const valPlan = valorInv(a, m.c), valVivo = cot && qt !== null ? qt * cot.preco : null;
       const mostra = corrente && !fechado && valVivo !== null ? valVivo : valPlan;
       const el = document.createElement("div"); el.className = "invAtivo";
@@ -3488,10 +3499,10 @@ function desenharInvest() {
         const h = cot.hora;
         sub.innerHTML = `Cotação ${brl(cot.preco)} <span class="${(cot.var || 0) >= 0 ? "alta" : "baixa"}">${cot.var != null ? ((cot.var >= 0 ? "+" : "") + cot.var.toFixed(2) + "% hoje") : ""}</span> · ${h.toLocaleDateString("pt-BR")} ${h.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}`;
         if (a.pm && qt) { const g = (cot.preco / a.pm - 1) * 100; sub.innerHTML += ` · preço médio ${brl(a.pm)} (<span class="${g >= 0 ? "alta" : "baixa"}">${g >= 0 ? "+" : ""}${g.toFixed(1)}%</span>)`; }
-      } else sub.textContent = "Sem cotação: " + (a.erro || "—");
+      } else sub.textContent = "Sem cotação: " + (INV.err[a.tk] || "—");
       if (a.qt === null) sub.innerHTML += `<br><b style="color:#a15c00">Confira a quantidade e salve${a.qtSugerida !== null ? " (sugerida pelo nome na planilha)" : ""}.</b>`;
       const inp = el.querySelector("input"); inp.value = qt === null ? "" : String(qt);
-      inp.oninput = () => { inp.value = inp.value.replace(/\D/g, ""); const q = Number(inp.value || 0); if (cot) el.querySelector(".val").textContent = brl(q * cot.preco); };
+      inp.oninput = () => { inp.value = inp.value.replace(/\D/g, ""); const q = Number(inp.value || 0); INV.pq[a.tk] = inp.value === "" ? null : q; if (cot) el.querySelector(".val").textContent = brl(q * cot.preco); };
       c.appendChild(el);
     });
     alvo.appendChild(c);
@@ -3508,8 +3519,9 @@ function desenharInvest() {
     el.querySelector(".val").textContent = brl(val);
     el.querySelector(".sub").textContent = a.inst + (vAnt !== null && vAnt ? ` · ${val - vAnt >= 0 ? "+" : ""}${brl(val - vAnt)} no mês` : "");
     if (podeEditar) {
-      const inp = el.querySelector("input"); inp.value = formatarValor(val); inp.dataset.orig = String(val);
-      inp.oninput = () => { const dg = inp.value.replace(/\D/g, "").replace(/^0+/, "").slice(0, 13); inp.value = dg ? formatarValor(Number(dg) / 100) : ""; };
+      const chave = a.row + "|" + m.c, inp = el.querySelector("input");
+      inp.value = formatarValor(chave in INV.ps ? INV.ps[chave] : val);
+      inp.oninput = () => { const dg = inp.value.replace(/\D/g, "").replace(/^0+/, "").slice(0, 13); inp.value = dg ? formatarValor(Number(dg) / 100) : ""; INV.ps[chave] = dg ? Number(dg) / 100 : 0; };
     }
     c2.appendChild(el);
   });
@@ -3542,24 +3554,29 @@ async function salvarInvest() {
     // cabeçalho das colunas do app
     if (!String(d.v[d.iCab][INV_COL.tk] || "").trim()) await patch(`AA${d.iCab + 1}:AC${d.iCab + 1}`, { values: [["Ticker (app)", "Quantidade (app)", "Preço médio (app)"]] });
     // quantidades das ações
-    for (const inp of document.querySelectorAll(".invQt")) {
-      if (inp.value === "") continue;
-      const a = d.ativos.find(x => x.row === Number(inp.dataset.row)), q = Number(inp.value);
+    for (const a of d.ativos.filter(x => x.acao)) {
+      const q = a.tk in INV.pq ? INV.pq[a.tk] : (a.qt ?? a.qtSugerida);
+      if (q === null || q === undefined) continue;
       if (a.qt === q && String(d.v[a.row - 1][INV_COL.tk] || "").trim()) continue;
       await patch(`AA${a.row}:AC${a.row}`, { values: [[a.tk, q, a.pm ?? ""]] });
       a.qt = q; mudou.push(`${a.tk}: ${q} ações`);
     }
     // saldos de fim de mês dos outros ativos
-    const futuros = d.meses.filter(x => x.serial > Math.max(hoje, m.serial));
-    for (const inp of document.querySelectorAll(".invSaldo")) {
-      const novo = paraNumero(inp.value || "0") || 0;
-      if (Math.abs(novo - Number(inp.dataset.orig)) < 0.005) continue;
-      const row = Number(inp.dataset.row);
-      await patch(`${L(m.c)}${row}`, { values: [[novo]] });
-      mudou.push(`${d.ativos.find(x => x.row === row).nome}: ${brl(novo)}`);
+    let base = m.serial;
+    for (const [chave, novo] of Object.entries(INV.ps)) {
+      const [row, c] = chave.split("|").map(Number);
+      if (Math.abs(novo - num(d.v[row - 1][c])) < 0.005) continue;
+      await patch(`${L(c)}${row}`, { values: [[novo]] });
+      const mx = d.meses.find(x => x.c === c); if (mx && mx.serial < base) base = mx.serial;
+      mudou.push(`${d.ativos.find(x => x.row === row).nome} em ${mx ? mx.txt : ""}: ${brl(novo)}`);
     }
+    // meses abertos (não fechados) depois do mês editado passam a projetar do mês anterior
+    const abertos = d.meses.filter(x => x.serial > base && (d.fech === null || x.serial > d.fech));
     // meses futuros de todos os ativos: projeção a partir do mês anterior (mantém o aporte onde já existia)
     for (const a of d.ativos) {
+      // ações: o mês corrente segue a cotação do dia; só os meses depois dele projetam
+      const futuros = abertos.filter(x => !(a.acao && a.qt !== null && x.serial <= hoje));
+      if (!futuros.length) continue;
       const linhaF = futuros.map(x => {
         const f = String(d.f[a.row - 1][x.c] ?? "");
         if (f.startsWith("=")) return null; // já é projeção
@@ -3570,7 +3587,7 @@ async function salvarInvest() {
     // premissa de rendimento
     const taxa = Number(String($("invTaxa").value).replace(",", ".")) / 100;
     if (d.iPrem >= 0 && Math.abs(taxa - d.taxa) > 1e-9 && taxa > -1) { await patch(`B${d.iPrem + 1}`, { values: [[taxa]] }); mudou.push(`rendimento projetado ${(taxa * 100).toLocaleString("pt-BR")}% ao mês`); }
-    INV.cot = {}; // força cotação nova
+    INV.cot = {}; INV.pq = {}; INV.ps = {}; // força cotação nova e limpa as edições salvas
     aviso(mudou.length ? "✅ Salvo: " + mudou.join(" · ") : "✅ Previsão atualizada.");
     invalidarVisoes(); await abrirInvest();
   } catch (e) { aviso("Não consegui salvar: " + e.message, "erro"); }
