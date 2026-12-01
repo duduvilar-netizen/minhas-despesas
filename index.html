@@ -2990,8 +2990,11 @@ function desenharAjusteEmpresa(C) {
   const atual = {
     sal: V(EMP.R.sal), bon: V(EMP.R.bon), aliq: premissaEmp(m, "aliq") * 100, inss: -V(EMP.R.inss), irpl: -V(EMP.R.irpl),
     seg: -V(EMP.R.seg), irrf: -V(EMP.R.irrf), cont: premissaEmp(m, "cont"), plD: V(EMP.R.plD), plL: V(EMP.R.plL),
-    pctD: premissaEmp(m, "pctD") * 100, teto: premissaEmp(m, "teto")
+    pctD: premissaEmp(m, "pctD") * 100, teto: premissaEmp(m, "teto"), das: -V(EMP.R.imp)
   };
+  const fImp = String(empAj.f[EMP.R.imp - 1][m.c] ?? "");
+  empAj.dasManualAntes = !fImp.startsWith("="); // DAS digitado à mão neste mês
+  empAj.dasManual = empAj.dasManualAntes;
   empAj.C = C; empAj.atual = atual;
   const campo = (id, rot, val, pct, dica) => `<label for="ea_${id}">${rot}</label>
     <div class="valorBox"><span>${pct ? "%" : "R$"}</span><input id="ea_${id}" data-pct="${pct ? 1 : ""}" inputmode="decimal" style="text-align:right;padding-left:40px" value="${pct ? String(Math.round(val * 100) / 100).replace(".", ",") : formatarValor(val)}"></div>${dica ? `<small>${dica}</small>` : ""}`;
@@ -3004,6 +3007,8 @@ function desenharAjusteEmpresa(C) {
     ${campo("bon", "Bônus / extras — só neste mês", atual.bon)}
     <h3 style="font-size:.95rem;margin:14px 0 0">Impostos e custos</h3>
     ${campo("aliq", "Alíquota de impostos (DAS) sobre o faturamento", atual.aliq, true)}
+    ${campo("das", "Valor do DAS — só neste mês", atual.das)}
+    <small id="eaDasInfo"></small>
     ${campo("inss", "INSS (mensal)", atual.inss)}
     ${campo("irpl", "IR do pró-labore (mensal)", atual.irpl)}
     ${campo("seg", "Seguro saúde (mensal)", atual.seg)}
@@ -3019,6 +3024,7 @@ function desenharAjusteEmpresa(C) {
   sel.onchange = () => desenharAjusteEmpresa(Number(sel.value));
   document.querySelectorAll("#moCorpo input[id^=ea_]").forEach(inp => {
     inp.addEventListener("input", () => {
+      if (inp.id === "ea_das") empAj.dasManual = true;
       if (inp.dataset.pct) inp.value = inp.value.replace(/[^\d,]/g, "");
       else { const d = inp.value.replace(/\D/g, "").replace(/^0+/, "").slice(0, 11); inp.value = d ? formatarValor(Number(d) / 100) : ""; }
       simularEmpresa();
@@ -3030,27 +3036,39 @@ function desenharAjusteEmpresa(C) {
 }
 function lerAjusteEmpresa() {
   const g = id => { const el = $("ea_" + id); return el.dataset.pct ? (Number(el.value.replace(",", ".")) || 0) : (paraNumero(el.value || "0") || 0); };
-  const o = {}; ["sal", "bon", "aliq", "inss", "irpl", "seg", "cont", "irrf", "plD", "plL", "pctD", "teto"].forEach(k => o[k] = g(k));
+  const o = {}; ["sal", "bon", "aliq", "das", "inss", "irpl", "seg", "cont", "irrf", "plD", "plL", "pctD", "teto"].forEach(k => o[k] = g(k));
   return o;
 }
+function dasCalculado(x) { return Math.round((x.sal + x.bon) * x.aliq) / 100; }
 function simularEmpresa() {
-  const x = lerAjusteEmpresa(), fat = x.sal + x.bon;
-  const sub = fat - fat * x.aliq / 100 - x.inss - x.irpl - x.seg - x.irrf - x.cont;
+  const x = lerAjusteEmpresa(), fat = x.sal + x.bon, calc = dasCalculado(x);
+  // sem valor digitado à mão, o DAS acompanha o cálculo
+  if (!empAj.dasManual) { $("ea_das").value = formatarValor(calc); x.das = calc; }
+  const info = $("eaDasInfo");
+  info.innerHTML = `Cálculo: faturamento ${brl(fat)} × ${x.aliq.toLocaleString("pt-BR")}% = <b>${brl(calc)}</b>` +
+    (empAj.dasManual && Math.abs(x.das - calc) > 0.004 ? ` · você digitou outro valor para este mês. <a href="#" id="eaDasVolta">Usar o cálculo</a>` : "");
+  const volta = $("eaDasVolta");
+  if (volta) volta.onclick = ev => { ev.preventDefault(); empAj.dasManual = false; simularEmpresa(); };
+  const sub = fat - x.das - x.inss - x.irpl - x.seg - x.irrf - x.cont;
   const sobra = sub - x.plD - x.plL;
   const dD = Math.min(x.teto, Math.max(0, sobra * x.pctD / 100)), dL = Math.max(0, sobra * (100 - x.pctD) / 100);
-  $("eaSim").innerHTML = `Estimativa de ${serialParaMes(empAj.C)}: impostos ${brl0(fat * x.aliq / 100)} · sobra para dividendos ${brl0(sobra)}<br>
+  $("eaSim").innerHTML = `Estimativa de ${serialParaMes(empAj.C)}: DAS ${brl0(x.das)} · sobra para dividendos ${brl0(sobra)}<br>
     <b>Dudu</b>: ${brl0(x.plD)} pró-labore + ${brl0(dD)} dividendos = ${brl0(x.plD + dD)}<br>
     <b>Luana</b>: ${brl0(x.plL)} pró-labore + ${brl0(dL)} dividendos = ${brl0(x.plL + dL)}<br>
     <small>${(100 - x.pctD).toLocaleString("pt-BR")}% para a Luana. A planilha recalcula o valor exato (adicional de dividendos e saldo da empresa).</small>`;
 }
-const NOMES_EMP = { sal: "Salário", bon: "Bônus no mês", aliq: "Alíquota DAS", inss: "INSS", irpl: "IR pró-labore", seg: "Seguro saúde", cont: "Contadora",
+const NOMES_EMP = { das: "Valor do DAS no mês", sal: "Salário", bon: "Bônus no mês", aliq: "Alíquota DAS", inss: "INSS", irpl: "IR pró-labore", seg: "Seguro saúde", cont: "Contadora",
   irrf: "IRRF dividendos no mês", plD: "Pró-labore Dudu", plL: "Pró-labore Luana", pctD: "% dividendos Dudu", teto: "Teto dividendos Dudu" };
 function confirmarAjusteEmpresa() {
   const novo = lerAjusteEmpresa(), a = empAj.atual;
-  const mud = Object.keys(novo).filter(k => Math.abs(novo[k] - a[k]) > 0.004);
+  const calc = dasCalculado(novo);
+  const mud = Object.keys(novo).filter(k => k !== "das" && Math.abs(novo[k] - a[k]) > 0.004);
+  empAj.dasAcao = null;
+  if (empAj.dasManual && Math.abs(novo.das - calc) > 0.004 && (Math.abs(novo.das - a.das) > 0.004 || mud.length)) { empAj.dasAcao = "fixo"; mud.push("das"); }
+  else if (!empAj.dasManual && empAj.dasManualAntes) { empAj.dasAcao = "calculo"; mud.push("das"); novo.das = calc; }
   if (!mud.length) return aviso("Nada mudou.", "erro");
   const fmt = (k, v) => ["aliq", "pctD"].includes(k) ? v.toLocaleString("pt-BR") + "%" : brl(v);
-  const so = k => ["bon", "irrf"].includes(k);
+  const so = k => ["bon", "irrf", "das"].includes(k);
   const txt = serialParaMes(empAj.C);
   $("moTitulo").textContent = "Confirmar ajustes da empresa";
   const corpoAnt = $("moCorpo").innerHTML;
@@ -3101,6 +3119,12 @@ async function salvarAjusteEmpresa(novo, mud) {
         });
         if (linha.some(f => f !== null)) await patch(faixa(row), [linha]);
       }
+    }
+    // DAS do mês: valor digitado (fica só neste mês) ou volta para a fórmula
+    if (empAj.dasAcao === "fixo") await patch(`${L(c0)}${EMP.R.imp}`, [[-novo.das]]);
+    if (empAj.dasAcao === "calculo") {
+      const usaApp = premissas.length || typeof (empAj.v[EMP.P.aliq - 1] || [])[c0] === "number";
+      await patch(`${L(c0)}${EMP.R.imp}`, [[`=-${L(c0)}6*${usaApp ? `${L(c0)}$${EMP.P.aliq}` : "Config!$B$4"}`]]);
     }
     fecharModalOrc(); invalidarVisoes();
     aviso(`✅ Empresa ajustada a partir de ${serialParaMes(empAj.C)}.`);
