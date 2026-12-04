@@ -159,6 +159,16 @@
   .stat { font-size:.68rem; font-weight:700; border-radius:4px; padding:1px 6px; }
   .stat.ok { background:#e6f4ea; color:#1e7b34; } .stat.at { background:#fff4e0; color:#a15c00; } .stat.est { background:#fde8e8; color:#c62828; } .stat.fec { background:#eee; color:#666; }
   .cmpItens { padding:4px 0 2px 8px; }
+  /* perguntas e notas */
+  .resp h2 { font-size:1rem; } .resp .frase { font-size:1.02rem; line-height:1.45; margin:6px 0 10px; }
+  .resp .frase b { color:var(--cor); }
+  .tbl { width:100%; border-collapse:collapse; font-size:.85rem; }
+  .tbl td { padding:6px 4px; border-bottom:1px solid #eee; vertical-align:top; } .tbl td.v { text-align:right; white-space:nowrap; font-weight:600; }
+  .tbl td small { color:#777; display:block; font-weight:400; }
+  .tbl tr.click { cursor:pointer; } .tbl tr.click:active { background:#f3f6f9; }
+  .ntItem { display:grid; grid-template-columns:1fr auto; gap:2px 8px; padding:8px 0; border-bottom:1px solid #eee; font-size:.86rem; }
+  .ntItem .n { font-weight:600; } .ntItem .v { text-align:right; font-weight:700; } .ntItem .q { color:#666; font-size:.76rem; }
+  .ntItem select { grid-column:1/-1; margin:2px 0 0; padding:6px 8px; font-size:.82rem; }
   /* investimentos */
   .invAtivo { padding:10px 0; border-bottom:1px solid #eee; }
   .invAtivo:last-child { border-bottom:0; }
@@ -338,6 +348,34 @@
     <div id="adConteudo"><div class="card carregando">Entre na conta para ver.</div></div>
   </section>
 
+  <section class="vista" id="vPerg">
+    <div class="card">
+      <label for="pgQ" style="margin-top:0">Pergunta</label>
+      <select id="pgQ"></select>
+      <div id="pgCampos"></div>
+      <label for="pgPer">Período</label>
+      <select id="pgPer"></select>
+      <label for="pgPes">Pessoa</label>
+      <select id="pgPes"></select>
+      <button type="button" id="btnPg">Responder</button>
+    </div>
+    <div id="pgResp"></div>
+  </section>
+
+  <section class="vista" id="vNotas">
+    <div class="card">
+      <h2>Nova nota</h2>
+      <small>Leia o QR Code do cupom com a câmera do iPhone, abra a página da Sefaz, selecione tudo (toque e segure → Selecionar tudo), copie e cole aqui.</small>
+      <textarea id="ntTexto" style="min-height:120px;font-size:14px;margin-top:8px" placeholder="Cole aqui o texto da nota fiscal (NFC-e)"></textarea>
+      <button type="button" id="btnNtLer">Ler nota</button>
+    </div>
+    <div id="ntPrevia"></div>
+    <div class="card">
+      <div class="chips" id="ntMeses"></div>
+    </div>
+    <div id="ntConteudo"><div class="card carregando">Entre na conta para ver.</div></div>
+  </section>
+
   <section class="vista" id="vInv">
     <div class="card">
       <div class="chips" id="invMeses"></div>
@@ -409,10 +447,12 @@
   <button type="button" data-v="vAluDesp"><span>🏠</span>Moradia Recife – despesas</button>
   <button type="button" data-v="vComp"><span>📊</span>Orçado × Realizado</button>
   <button type="button" data-v="vInv"><span>💹</span>Investimentos</button>
+  <button type="button" data-v="vNotas"><span>🧾</span>Notas fiscais</button>
+  <button type="button" data-v="vPerg"><span>🤖</span>Perguntas</button>
   <button type="button" data-v="vOrc"><span>🗂️</span>Orçamento</button>
   <button type="button" data-v="vImp"><span>📥</span>Importar lançamentos</button>
   <button type="button" data-v="cfg"><span>⚙️</span>Configurações</button>
-  <div id="versaoApp" style="font-size:.7rem;color:#999;text-align:center;padding:6px 0 2px">Versão 01/12 · 08h10</div>
+  <div id="versaoApp" style="font-size:.7rem;color:#999;text-align:center;padding:6px 0 2px">Versão 03/12 · 23h30</div>
 </nav>
 
 <div id="modalDet" role="dialog" aria-modal="true">
@@ -1184,7 +1224,7 @@ function abrirAba(id) {
   document.querySelectorAll(".vista").forEach(v => v.classList.toggle("ativa", v.id === id));
   document.querySelectorAll("#menu button").forEach(b => b.classList.toggle("ativa", b.dataset.v === id));
   $("cfgBox").style.display = id === "vLancar" ? "" : "none";
-  const t = { vLancar: null, vPrev: "📈 Previsão", vFat: "💳 Faturas", vImp: "📥 Importar", vAluRec: "🏢 Aluguel SP", vAluDesp: "🏠 Moradia Recife", vOrc: "🗂️ Orçamento", vComp: "📊 Orçado × Realizado", vInv: "💹 Investimentos" }[id];
+  const t = { vLancar: null, vPrev: "📈 Previsão", vFat: "💳 Faturas", vImp: "📥 Importar", vAluRec: "🏢 Aluguel SP", vAluDesp: "🏠 Moradia Recife", vOrc: "🗂️ Orçamento", vComp: "📊 Orçado × Realizado", vInv: "💹 Investimentos", vNotas: "🧾 Notas fiscais", vPerg: "🤖 Perguntas" }[id];
   if (t) { $("titulo").textContent = t; $("topo").className = ""; } else atualizarTipo();
   window.scrollTo(0, 0);
   if (!conta) return;
@@ -1193,6 +1233,8 @@ function abrirAba(id) {
   if (id === "vOrc") abrirOrcamento();
   if (id === "vComp") abrirComparativo();
   if (id === "vInv") abrirInvest();
+  if (id === "vNotas") abrirNotas();
+  if (id === "vPerg") abrirPerguntas();
   if (id === "vAluRec") abrirTelaOrc("rec");
   if (id === "vAluDesp") abrirTelaOrc("desp");
 }
@@ -2946,11 +2988,19 @@ async function detalheCategoria(box, cat, total, mesTxt, pessoa) {
         sub: [l.comp ? "compra " + serialParaMes(l.comp) : "", l.pessoa && l.pessoa !== pessoa ? "usado por " + l.pessoa : "", l.origem].filter(Boolean).join(" · "),
         abrir: () => detalheDaFatura({ bruto: l, desc: l.desc, val: l.val }) }));
     // receitas não estão na base de cartões: vêm da aba Lançar
+    // de quem é o lançamento na planilha: responsável financeira > dono da conta > pessoa
+    const iResp = cols.findIndex(c => /respons/i.test(c));
+    const donoLinha = v => {
+      const resp = iResp >= 0 ? String(v[iResp] || "").trim() : "";
+      if (cfg.pessoas.includes(resp)) return resp;
+      const ct = LISTAS.contas.find(c => normal(c[0]) === normal(v[k.Co]));
+      return ct && cfg.pessoas.includes(ct[2]) ? ct[2] : String(v[k.P]).trim();
+    };
     if (!itens.length) linhasTabela.forEach((r, pos) => {
       const v = r.v; if (typeof v[k.D] !== "number") return;
       const d = new Date(Date.UTC(1899, 11, 30) + v[k.D] * 86400000);
       const mesL = Math.round((Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) - Date.UTC(1899, 11, 30)) / 86400000);
-      if (mesL !== serial || normal(v[k.C]) !== normal(cat) || String(v[k.P]).trim() !== pessoa) return;
+      if (mesL !== serial || normal(v[k.C]) !== normal(cat) || donoLinha(v) !== pessoa) return;
       itens.push({ conta: String(v[k.Co] || "Sem conta"), desc: String(v[k.De] || "(sem descrição)"), val: Number(v[k.V]) || 0, sub: serialParaTexto(v[k.D]),
         abrir: () => detalheDeLinha ? detalheDeLinha(r) : null });
     });
@@ -3614,6 +3664,366 @@ async function salvarInvest() {
     invalidarVisoes(); await abrirInvest();
   } catch (e) { aviso("Não consegui salvar: " + e.message, "erro"); }
   finally { const b2 = $("btnInvSalvar"); if (b2) { b2.disabled = false; } }
+}
+
+
+// ===================================================================
+// PERGUNTAS PRONTAS (sem IA, sem custo): responde com os dados da planilha
+// ===================================================================
+const PG = { lanc: null };
+const PERGUNTAS = [
+  { id: "cat", t: "Quanto gastei com uma categoria?", campos: ["cat"] },
+  { id: "top", t: "Onde mais gastei?", campos: [] },
+  { id: "loja", t: "Quanto gastei numa loja ou descrição?", campos: ["texto"] },
+  { id: "maiores", t: "Quais foram as maiores compras?", campos: [] },
+  { id: "media", t: "Este mês está acima da média?", campos: [], semPeriodo: true },
+  { id: "rec", t: "Quanto recebi?", campos: ["catRec"] },
+  { id: "conta", t: "Quanto gastei por cartão ou conta?", campos: [] },
+  { id: "pessoa", t: "Quanto cada um gastou?", campos: [], semPessoa: true },
+  { id: "mes", t: "Como foram meus gastos mês a mês?", campos: [] }
+];
+const PERIODOS = [["mes", "Este mês"], ["ant", "Mês passado"], ["3m", "Últimos 3 meses"], ["6m", "Últimos 6 meses"], ["12m", "Últimos 12 meses"], ["ano", "Este ano"], ["anoAnt", "Ano passado"]];
+(function () {
+  PERGUNTAS.forEach(q => $("pgQ").add(new Option(q.t, q.id)));
+  PERIODOS.forEach(([v, t]) => $("pgPer").add(new Option(t, v)));
+  ["Casal", ...cfg.pessoas].forEach(p => $("pgPes").add(new Option(p === "Casal" ? "Casal (todos)" : p, p)));
+  $("pgQ").onchange = camposPergunta; $("btnPg").onclick = responder;
+})();
+function camposPergunta() {
+  const q = PERGUNTAS.find(x => x.id === $("pgQ").value), box = $("pgCampos"); box.innerHTML = "";
+  if (q.campos.includes("cat")) {
+    box.innerHTML = `<label for="pgCat">Categoria</label><select id="pgCat"></select>`;
+    LISTAS.categorias.filter(c => c[2] === "Despesa").forEach(c => $("pgCat").add(new Option(c[0], c[0])));
+  }
+  if (q.campos.includes("catRec")) {
+    box.innerHTML = `<label for="pgCat">Tipo de receita</label><select id="pgCat"><option value="">Todas</option></select>`;
+    LISTAS.categorias.filter(c => c[2] === "Receita").forEach(c => $("pgCat").add(new Option(c[0], c[0])));
+  }
+  if (q.campos.includes("texto")) box.innerHTML = `<label for="pgTxt">Loja ou palavra</label><input id="pgTxt" placeholder="Ex.: atacarejo, uber, ifood">`;
+  $("pgPer").parentElement.querySelector('label[for="pgPer"]').style.display = $("pgPer").style.display = q.semPeriodo ? "none" : "";
+  $("pgPes").parentElement.querySelector('label[for="pgPes"]').style.display = $("pgPes").style.display = q.semPessoa ? "none" : "";
+}
+function abrirPerguntas() {
+  camposPergunta();
+  if (!conta) $("pgResp").innerHTML = '<div class="card carregando">Entre na conta para perguntar.</div>';
+}
+function faixaPeriodo(cod) {
+  const h = serialHoje(), ano = new Date().getFullYear(), jan = m => Math.round((Date.UTC(ano + m, 0, 1) - Date.UTC(1899, 11, 30)) / 86400000);
+  return { mes: [h, h], ant: [addMes(h, -1), addMes(h, -1)], "3m": [addMes(h, -2), h], "6m": [addMes(h, -5), h], "12m": [addMes(h, -11), h],
+    ano: [jan(0), h], anoAnt: [jan(-1), addMes(jan(0), -1)] }[cod];
+}
+// receitas: aba Lançar (app) + histórico (tblLanc)
+async function receitasPergunta() {
+  if (PG.rec) return PG.rec;
+  const out = [];
+  try {
+    const r = await graph(`${baseWorkbook()}/tables/tblLanc/range?$select=values`);
+    const [cab, ...ls] = r.values, ix = rx => cab.findIndex(c => rx.test(String(c)));
+    const iT = ix(/^tipo$/i), iM = ix(/m[eê]s de impacto/i), iP = ix(/^pessoa/i), iC = ix(/^categoria/i), iV = ix(/^valor/i), iD = ix(/descri/i), iCo = ix(/conta/i);
+    ls.forEach(l => { if (String(l[iT]).trim() === "Receita" && typeof l[iM] === "number")
+      out.push({ mes: Math.round(l[iM]), pessoa: String(l[iP]).trim(), cat: String(l[iC]).trim(), val: Number(l[iV]) || 0, desc: String(l[iD] ?? ""), conta: iCo >= 0 ? String(l[iCo]) : "" }); });
+  } catch {}
+  const cols = await lerColunas(), k = idxCols(cols), iResp = cols.findIndex(c => /respons/i.test(c));
+  if (!linhasTabela) linhasTabela = (await graph(urlTabela() + "/rows?$select=index,values")).value.map(r => ({ index: r.index, v: r.values[0] }));
+  linhasTabela.forEach(({ v }) => {
+    if (typeof v[k.D] !== "number" || !LISTAS.categorias.some(c => c[0] === v[k.C] && c[2] === "Receita")) return;
+    const d = new Date(Date.UTC(1899, 11, 30) + v[k.D] * 86400000);
+    const resp = iResp >= 0 ? String(v[iResp] || "").trim() : "", ct = LISTAS.contas.find(c => normal(c[0]) === normal(v[k.Co]));
+    out.push({ mes: Math.round((Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) - Date.UTC(1899, 11, 30)) / 86400000),
+      pessoa: cfg.pessoas.includes(resp) ? resp : (ct && cfg.pessoas.includes(ct[2]) ? ct[2] : String(v[k.P]).trim()), cat: String(v[k.C]), val: Number(v[k.V]) || 0, desc: String(v[k.De] ?? ""), conta: String(v[k.Co] ?? "") });
+  });
+  return (PG.rec = out);
+}
+async function responder() {
+  const alvo = $("pgResp");
+  if (!conta) { alvo.innerHTML = '<div class="card carregando">Entre na conta para perguntar.</div>'; return; }
+  alvo.innerHTML = '<div class="card carregando">Procurando nos seus lançamentos…</div>';
+  try {
+    if (!fat.base) await carregarBaseFaturas();
+    const q = $("pgQ").value, per = $("pgPer").value, pes = $("pgPes").value, perTxt = $("pgPer").selectedOptions[0].text.toLowerCase();
+    const [ini, fim] = faixaPeriodo(per);
+    const dono = l => (LISTAS.contas.find(c => normal(c[0]) === normal(l.conta)) || [])[2] || l.pessoa;
+    const daPes = l => pes === "Casal" || dono(l) === pes;
+    const desp = fat.base.linhas.filter(l => l.tipo === "Despesa" && typeof l.comp === "number");
+    const doPer = desp.filter(l => l.comp >= ini && l.comp <= fim && daPes(l));
+    const quem = pes === "Casal" ? "vocês" : pes;
+    const soma = a => a.reduce((s, l) => s + l.val, 0);
+    const card = document.createElement("div"); card.className = "card resp";
+    const frase = h => card.insertAdjacentHTML("beforeend", `<div class="frase">${h}</div>`);
+    const tabela = (linhas, onclick) => {
+      const t = document.createElement("table"); t.className = "tbl";
+      linhas.forEach((ln, i) => {
+        const tr = document.createElement("tr"); if (onclick) tr.className = "click";
+        tr.innerHTML = `<td>${ln[0]}${ln[2] ? `<small>${ln[2]}</small>` : ""}</td><td class="v">${ln[1]}</td>`;
+        if (onclick) tr.onclick = () => onclick(i); t.appendChild(tr);
+      });
+      card.appendChild(t);
+    };
+    const abrirLinha = l => detalheDaFatura({ bruto: l, desc: l.desc, val: l.val });
+    const porGrupo = (arr, f) => { const g = {}; arr.forEach(l => { const k = f(l); (g[k] ||= []).push(l); }); return Object.entries(g).map(([k, v]) => ({ k, v, t: soma(v) })).sort((a, b) => b.t - a.t); };
+    const meses = []; for (let m = ini; m <= fim; m = addMes(m, 1)) meses.push(m);
+    const qTxt = $("pgQ").selectedOptions[0].text;
+    card.innerHTML = `<h2>${qTxt}</h2>`;
+    if (q === "cat") {
+      const cat = $("pgCat").value, ls = doPer.filter(l => normal(l.cat) === normal(cat));
+      frase(`${quem === "vocês" ? "Vocês gastaram" : quem + " gastou"} <b>${brl(soma(ls))}</b> com ${cat} (${perTxt}), em ${ls.length} lançamento${ls.length === 1 ? "" : "s"}.` + (meses.length > 1 ? ` Média de <b>${brl(soma(ls) / meses.length)}</b> por mês.` : ""));
+      if (meses.length > 1) tabela(meses.map(m => [serialParaMes(m), brl(soma(ls.filter(l => l.comp === m)))]));
+      const top = [...ls].sort((a, b) => b.val - a.val).slice(0, 8);
+      if (top.length) { card.insertAdjacentHTML("beforeend", "<h2 style='margin-top:12px'>Maiores lançamentos</h2>"); tabela(top.map(l => [l.desc, brl(l.val), `${serialParaMes(l.comp)} · ${l.conta}`]), i => abrirLinha(top[i])); }
+    } else if (q === "top") {
+      const g = porGrupo(doPer, l => l.cat), tot = soma(doPer);
+      frase(`No período (${perTxt}) foram <b>${brl(tot)}</b> em despesas. As maiores categorias foram <b>${g.slice(0, 3).map(x => x.k).join("</b>, <b>")}</b>.`);
+      tabela(g.slice(0, 15).map(x => [x.k, brl(x.t), `${Math.round(x.t / tot * 100)}% · ${x.v.length} lançamentos`]));
+    } else if (q === "loja") {
+      const txt = normal($("pgTxt").value.trim());
+      if (!txt) { alvo.innerHTML = ""; return aviso("Digite a loja ou palavra.", "erro"); }
+      const ls = doPer.filter(l => normal(l.desc).includes(txt));
+      frase(`Achei <b>${ls.length}</b> lançamento${ls.length === 1 ? "" : "s"} com “${$("pgTxt").value.trim()}” (${perTxt}), somando <b>${brl(soma(ls))}</b>.`);
+      const ord = [...ls].sort((a, b) => b.comp - a.comp || b.val - a.val).slice(0, 30);
+      tabela(ord.map(l => [l.desc, brl(l.val), `${serialParaMes(l.comp)} · ${l.cat} · ${l.conta}`]), i => abrirLinha(ord[i]));
+    } else if (q === "maiores") {
+      const top = [...doPer].sort((a, b) => b.val - a.val).slice(0, 15);
+      frase(`As ${top.length} maiores compras (${perTxt}) somam <b>${brl(soma(top))}</b> de um total de ${brl(soma(doPer))}.`);
+      tabela(top.map(l => [l.desc, brl(l.val), `${serialParaMes(l.comp)} · ${l.cat} · ${l.conta}${l.pessoa && l.pessoa !== pes ? " · " + l.pessoa : ""}`]), i => abrirLinha(top[i]));
+    } else if (q === "media") {
+      const h = serialHoje(), ant = [addMes(h, -1), addMes(h, -2), addMes(h, -3)], dia = new Date().getDate(), dias = new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).getDate();
+      const varCats = LISTAS.categorias.filter(c => c[1] === "Variável").map(c => normal(c[0]));
+      const base = desp.filter(l => daPes(l) && varCats.includes(normal(l.cat)));
+      const atual = porGrupo(base.filter(l => l.comp === h), l => l.cat);
+      const media = cat => soma(base.filter(l => ant.includes(l.comp) && l.cat === cat)) / 3;
+      const cats = [...new Set(base.filter(l => l.comp === h || ant.includes(l.comp)).map(l => l.cat))];
+      const linhas = cats.map(c => ({ c, a: soma(base.filter(l => l.comp === h && l.cat === c)), m: media(c) })).filter(x => x.a || x.m).sort((x, y) => (y.a - y.m * dia / dias) - (x.a - x.m * dia / dias));
+      const ta = linhas.reduce((s, x) => s + x.a, 0), tm = linhas.reduce((s, x) => s + x.m, 0), ritmo = tm * dia / dias;
+      frase(`Até hoje (dia ${dia}) ${quem === "vocês" ? "vocês gastaram" : quem + " gastou"} <b>${brl(ta)}</b> nas despesas variáveis. Pela média dos 3 meses anteriores (${brl(tm)}/mês), o esperado até hoje seria cerca de ${brl(ritmo)}: ${ta > ritmo * 1.1 ? "<b style='color:var(--erro)'>acima do ritmo</b>" : ta < ritmo * 0.9 ? "<b style='color:var(--ok)'>abaixo do ritmo</b>" : "<b>no ritmo</b>"}.`);
+      tabela(linhas.slice(0, 15).map(x => [x.c, brl(x.a), `média ${brl(x.m)}/mês${x.a > x.m ? ` · <b style="color:var(--erro)">já passou da média</b>` : x.a > x.m * dia / dias * 1.1 ? " · acima do ritmo" : ""}`]));
+      void atual;
+    } else if (q === "rec") {
+      const cat = $("pgCat").value, rec = (await receitasPergunta()).filter(r => r.mes >= ini && r.mes <= fim && (pes === "Casal" || r.pessoa === pes) && (!cat || normal(r.cat) === normal(cat)));
+      frase(`${quem === "vocês" ? "Vocês receberam" : quem + " recebeu"} <b>${brl(soma(rec))}</b>${cat ? " de " + cat : ""} (${perTxt}).`);
+      if (!cat) tabela(porGrupo(rec, r => r.cat).map(x => [x.k, brl(x.t), `${x.v.length} lançamento${x.v.length === 1 ? "" : "s"}`]));
+      if (meses.length > 1) { card.insertAdjacentHTML("beforeend", "<h2 style='margin-top:12px'>Mês a mês</h2>"); tabela(meses.map(m => [serialParaMes(m), brl(soma(rec.filter(r => r.mes === m)))])); }
+    } else if (q === "conta") {
+      const g = porGrupo(doPer, l => l.conta || l.forma);
+      frase(`Despesas (${perTxt}) por onde foram pagas: total de <b>${brl(soma(doPer))}</b>.`);
+      tabela(g.map(x => [x.k, brl(x.t), `${x.v.length} lançamentos`]));
+    } else if (q === "pessoa") {
+      const todos = desp.filter(l => l.comp >= ini && l.comp <= fim);
+      frase(`Total de despesas (${perTxt}): <b>${brl(soma(todos))}</b>. Por quem usou o cartão ou a conta, e por quem paga a conta:`);
+      tabela(cfg.pessoas.map(p => [p, brl(soma(todos.filter(l => l.pessoa === p))), `paga ${brl(soma(todos.filter(l => dono(l) === p)))} pelas contas e cartões dele(a)`]));
+    } else if (q === "mes") {
+      frase(`Despesas mês a mês (${perTxt}), pela data da compra:`);
+      tabela(meses.map(m => { const ls = doPer.filter(l => l.comp === m), g = porGrupo(ls, l => l.cat); return [serialParaMes(m), brl(soma(ls)), g.slice(0, 2).map(x => `${x.k} ${brl0(x.t)}`).join(" · ")]; }));
+    }
+    card.insertAdjacentHTML("beforeend", `<small style="display:block;margin-top:10px">Compras contam no mês em que foram feitas. Toque num lançamento para ver o detalhe.</small>`);
+    alvo.innerHTML = ""; alvo.appendChild(card);
+  } catch (e) { erroNoCard(alvo, e); }
+}
+
+// ===================================================================
+// NOTAS FISCAIS DE SUPERMERCADO (NFC-e): itens por tipo de produto
+// Guarda tudo na aba "Notas" (tabela tblNotas) e as correções em tblNotasRegras.
+// ===================================================================
+const NT = { linhas: null, regras: null, mes: null, previa: null };
+const NT_COLS = ["Data", "Loja", "Chave", "Produto", "Tipo", "Quantidade", "Unidade", "Valor unitário", "Valor total", "Lançado por"];
+const TIPOS_PROD = ["Carnes e peixes", "Frios e laticínios", "Hortifruti", "Padaria", "Bebidas", "Mercearia", "Congelados", "Limpeza", "Higiene e beleza", "Bebê", "Pet", "Utilidades", "Outros"];
+const REGRAS_PROD = [
+  ["Mercearia", /LEITE COND|LEITE DE COCO|CREME DE LEITE|LEITE EM PO|ACHOCOLAT/],
+  ["Limpeza", /AGUA SANIT|SANITARIA|DETERG|SABAO|LAVA ROUPA|AMACIANTE|DESINF|CANDIDA|ALVEJ|ESPONJA|LIMPADOR|MULTIUSO|LUSTRA|SACO LIXO|SACO P LIXO|PAPEL TOALHA|PINHO|\bVEJA\b|\bOMO\b|\bYPE\b|ALCOOL|INSETIC|LIMPA/],
+  ["Higiene e beleza", /SHAMPOO|SHAMP|CONDIC|SABONETE|SAB\b|CREME DENT|DENTAL|ESCOVA|DESOD|PAPEL HIG|ABSORV|HIDRAT|PROTETOR|COTONETE|BARBEAR|APARELHO|CREME P|LOCAO|ESMALTE/],
+  ["Bebê", /FRALDA|LENCO UMED|LENCOS UMED|PAPINHA|MUSTELA|POMADA ASS/],
+  ["Pet", /RACAO|\bPET\b|AREIA GAT|PETISCO/],
+  ["Congelados", /CONGEL|LASANHA|PIZZA|SORVETE|NUGGET|EMPANAD|POLPA|PAO DE QUEIJO CONG|BATATA PALITO|SADIA HOT/],
+  ["Carnes e peixes", /CARNE|\bBOV|FRANGO|PEITO FGO|PEITO DE FRANGO|COXA|SOBRECOXA|\bASA\b|FILE|ALCATRA|PATINHO|MUSCULO|COSTELA|PICANHA|MAMINHA|FRALDINHA|ACEM|LINGUICA|CALABRESA|SALSICHA|BACON|PEIXE|TILAPIA|SALMAO|CAMARAO|SUIN|LOMBO|PERNIL|HAMBURG|MOELA|FIGADO|CHARQUE|CHARQUEADA|CARNE SOL|BISTECA|CUPIM|COPA LOMBO|PESCADA|SARDINHA FRESCA/],
+  ["Frios e laticínios", /LEITE|QUEIJO|MUSSARELA|MUCARELA|MUSS|PRESUNTO|PEITO PERU|PEITO DE PERU|IOGURTE|\bIOG|MANTEIGA|MARGARINA|REQUEIJ|NATA|COALHADA|YAKULT|DANONE|DANONINHO|MORTADELA|SALAME|RICOTA|COTTAGE|CREAM CHEESE|PROVOLONE|PARMESAO|BEBIDA LACT/],
+  ["Hortifruti", /BANANA|MACA\b|MACA |LARANJA|LIMAO|MAMAO|MANGA|\bUVA|MELAO|MELANCIA|ABACAXI|MORANGO|TOMATE|CEBOLA|ALHO|BATATA|CENOURA|ALFACE|COUVE|PIMENTAO|PEPINO|ABOBRINHA|ABOBORA|JERIMUM|CHUCHU|MACAXEIRA|MANDIOCA|INHAME|COENTRO|CEBOLINHA|SALSA|HORTI|FRUTA|VERDURA|LEGUME|ABACATE|KIWI|\bPERA|BETERRABA|BROCOLIS|REPOLHO|GOIABA|MARACUJA|TANGERINA|BERINJELA|QUIABO|RUCULA|AGRIAO|OVOS?\b|GENGIBRE|BATATA DOCE/],
+  ["Padaria", /\bPAO|BISNAG|BOLO|TORRADA|CROISS|SONHO|BRIOCHE|CUSCUZ PRONTO|TAPIOCA PRONTA/],
+  ["Bebidas", /REFRIG|COCA|GUARANA|SUCO|\bAGUA|CERVEJA|CERV\b|VINHO|ENERGET|\bCHA |WHISKY|VODKA|GIN\b|ISOTON|GATORADE|SODA|SPRITE|FANTA|PEPSI|SCHWEPPES|KOMBUCHA|AGUA DE COCO|AGUA COCO/],
+  ["Utilidades", /PILHA|LAMPADA|FOSFORO|ISQUEIRO|PAPEL ALUM|FILME PVC|GUARDANAPO|COPO DESC|PRATO DESC|VELA|CARVAO|SACOLA/],
+  ["Mercearia", /ARROZ|FEIJAO|MACARRAO|ESPAGUETE|PARAFUSO|ACUCAR|ADOCANTE|CAFE|OLEO|AZEITE|FARINHA|\bSAL\b|MOLHO|EXTRATO|BISCOITO|BOLACHA|CHOCOLATE|CEREAL|AVEIA|TEMPERO|MILHO|ERVILHA|ATUM|SARDINHA|GRANOLA|FLOCAO|CUSCUZ|TAPIOCA|GOMA|VINAGRE|MAIONESE|KETCHUP|MOSTARDA|CATCHUP|GELATINA|FERMENTO|AMIDO|MASSA|LASANHA|PIPOCA|AMENDOIM|CASTANHA|MEL\b|GELEIA|DOCE DE|CREME DE AVELA|NUTELLA|SALGADINHO|BATATA CHIPS|TODDY|NESCAU|LEITE EM/]
+];
+const normProd = t => normal(t).toUpperCase().replace(/[^A-Z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
+function tipoProduto(nome) {
+  const n = normProd(nome);
+  const r = (NT.regras || []).find(x => n.includes(x[0]));
+  if (r) return r[1];
+  for (const [t, rx] of REGRAS_PROD) if (rx.test(n)) return t;
+  return "Outros";
+}
+const numBR = t => { const s = String(t).trim(); return Number(s.includes(",") ? s.replace(/\./g, "").replace(",", ".") : s); };
+function lerNota(texto) {
+  const t = texto.replace(/ /g, " ");
+  const plano = t.replace(/\s+/g, " ");
+  const itens = [];
+  // formato da consulta pública (SVRS/PE): NOME (Código: 123) Qtde.: 2 UN: KG Vl. Unit.: 5,49 Vl. Total 10,98
+  // o nome fica na mesma linha do "(Código"; os números podem vir nas linhas seguintes
+  const rx = /([^()\r\n|]+?)\s*\(\s*C[óo]d(?:igo)?\.?\s*:?\s*([^)]*)\)[\s|]*Qtde\.?\s*:?\s*([\d.,]+)[\s|]*UN\s*:?\s*([A-Za-z]+)[\s|]*Vl\.?\s*Unit\.?\s*:?\s*([\d.,]+)[\s|]*(?:Vl\.?\s*Total\s*:?[\s|]*)?([\d.,]+)/gi;
+  let m;
+  while ((m = rx.exec(t))) {
+    let nome = m[1].trim();
+    itens.push({ nome, codigo: m[2].trim(), qt: numBR(m[3]), un: m[4].toUpperCase(), unit: numBR(m[5]), total: numBR(m[6]) });
+  }
+  // formato DANFE em colunas: 001 7891234567890 ARROZ TIO JOAO 1KG 2 UN 5,49 10,98
+  if (!itens.length) t.split(/\r?\n/).forEach(l => {
+    const x = l.trim().match(/^(?:\d{1,3}\s+)?(\d{4,14})\s+(.+?)\s+([\d.,]+)\s*(UN|UND|KG|G|PC|PCT|LT|L|ML|CX|FD|DZ|BD|SC|FR|GF|BJ)\s*[xX]?\s*([\d.,]+)\s+([\d.,]+)\s*$/i);
+    if (x) itens.push({ nome: x[2].trim(), codigo: x[1], qt: numBR(x[3]), un: x[4].toUpperCase(), unit: numBR(x[5]), total: numBR(x[6]) });
+  });
+  itens.forEach(i => { i.nome = i.nome.replace(/\s{2,}/g, " "); i.tipo = tipoProduto(i.nome); if (!(i.total > 0)) i.total = Math.round(i.qt * i.unit * 100) / 100; });
+  // cabeçalho
+  const linhas = t.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  let loja = "";
+  const iCnpj = linhas.findIndex(l => /CNPJ/i.test(l));
+  if (iCnpj > 0) loja = linhas[iCnpj - 1]; else if (linhas.length) loja = linhas[0];
+  loja = loja.replace(/CNPJ.*$/i, "").replace(/^(NFC-?e|DOCUMENTO AUXILIAR.*|CONSULTA.*)$/i, "").trim().slice(0, 60);
+  const dm = plano.match(/Emiss[ãa]o\s*:?\s*(\d{2})\/(\d{2})\/(\d{4})/i) || plano.match(/(\d{2})\/(\d{2})\/(\d{4})\s+\d{2}:\d{2}/) || plano.match(/(\d{2})\/(\d{2})\/(\d{4})/);
+  const data = dm ? `${dm[3]}-${dm[2]}-${dm[1]}` : new Date().toISOString().slice(0, 10);
+  const cm = plano.replace(/(\d{4})\s(?=\d{4})/g, "$1").match(/\b(\d{44})\b/);
+  const tm = plano.match(/Valor\s+a\s+pagar\s*R?\$?\s*:?\s*([\d.,]+)/i) || plano.match(/Valor\s+total\s*R?\$?\s*:?\s*([\d.,]+)/i);
+  return { itens, loja, data, chave: cm ? cm[1] : "", total: tm ? numBR(tm[1]) : null };
+}
+
+async function garantirAbaNotas() {
+  const tabelas = (await graph(`${baseWorkbook()}/tables?$select=name`)).value.map(t => t.name);
+  if (tabelas.includes("tblNotas") && tabelas.includes("tblNotasRegras")) return;
+  const abas = (await graph(`${baseWorkbook()}/worksheets?$select=name`)).value.map(w => w.name);
+  if (!abas.includes("Notas")) await graph(`${baseWorkbook()}/worksheets/add`, { method: "POST", body: JSON.stringify({ name: "Notas" }) });
+  if (!tabelas.includes("tblNotas")) {
+    await graph(`${urlAba("Notas")}/range(address='A1:J1')`, { method: "PATCH", body: JSON.stringify({ values: [NT_COLS] }) });
+    const t = await graph(`${urlAba("Notas")}/tables/add`, { method: "POST", body: JSON.stringify({ address: "A1:J1", hasHeaders: true }) });
+    await graph(`${baseWorkbook()}/tables/${encodeURIComponent(t.id || t.name)}`, { method: "PATCH", body: JSON.stringify({ name: "tblNotas" }) });
+  }
+  if (!tabelas.includes("tblNotasRegras")) {
+    await graph(`${urlAba("Notas")}/range(address='L1:M1')`, { method: "PATCH", body: JSON.stringify({ values: [["Produto contém", "Tipo"]] }) });
+    const t = await graph(`${urlAba("Notas")}/tables/add`, { method: "POST", body: JSON.stringify({ address: "L1:M1", hasHeaders: true }) });
+    await graph(`${baseWorkbook()}/tables/${encodeURIComponent(t.id || t.name)}`, { method: "PATCH", body: JSON.stringify({ name: "tblNotasRegras" }) });
+  }
+}
+async function carregarNotas() {
+  await garantirAbaNotas();
+  const [a, b] = await Promise.all([graph(`${baseWorkbook()}/tables/tblNotas/rows?$select=values`), graph(`${baseWorkbook()}/tables/tblNotasRegras/rows?$select=values`)]);
+  NT.linhas = a.value.map(r => r.values[0]).filter(v => typeof v[0] === "number");
+  NT.regras = b.value.map(r => r.values[0]).filter(v => String(v[0]).trim()).map(v => [normProd(v[0]), String(v[1]).trim()]);
+}
+async function abrirNotas() {
+  const alvo = $("ntConteudo");
+  if (!conta) { alvo.innerHTML = '<div class="card carregando">Entre na conta para ver.</div>'; return; }
+  alvo.innerHTML = '<div class="card carregando">Lendo suas notas…</div>';
+  try { await carregarNotas(); desenharNotas(); } catch (e) { erroNoCard(alvo, e); }
+}
+$("btnNtLer").onclick = () => {
+  const n = lerNota($("ntTexto").value);
+  if (!n.itens.length) return aviso("Não achei os itens. Copie a página inteira da nota (Selecionar tudo) e cole de novo.", "erro");
+  NT.previa = n; desenharPrevia();
+};
+function desenharPrevia() {
+  const n = NT.previa, box = $("ntPrevia"); box.innerHTML = "";
+  const soma = n.itens.reduce((a, i) => a + i.total, 0);
+  const c = document.createElement("div"); c.className = "card";
+  c.innerHTML = `<h2>Confira a nota</h2>
+    <label for="ntLoja">Loja</label><input id="ntLoja">
+    <label for="ntData">Data</label><input type="date" id="ntData">
+    <div class="nota" style="background:#eef3f8;color:#334;margin-top:10px">${n.itens.length} itens · soma ${brl(soma)}${n.total ? ` · total da nota ${brl(n.total)}${Math.abs(n.total - soma) > 0.05 ? " (diferença de " + brl(n.total - soma) + ": descontos ou itens que não li)" : " ✓"}` : ""}</div>
+    <div id="ntItens"></div>
+    <small>Corrija o tipo onde estiver errado: o app aprende para as próximas notas.</small>
+    <button type="button" id="btnNtSalvar">Salvar nota</button>`;
+  box.appendChild(c);
+  $("ntLoja").value = n.loja; $("ntData").value = n.data;
+  const lista = $("ntItens");
+  n.itens.forEach((it, i) => {
+    const d = document.createElement("div"); d.className = "ntItem";
+    d.innerHTML = `<span class="n"></span><span class="v">${brl(it.total)}</span><span class="q">${String(it.qt).replace(".", ",")} ${it.un} × ${brl(it.unit)}</span><span></span><select></select>`;
+    d.querySelector(".n").textContent = it.nome;
+    const sel = d.querySelector("select"); TIPOS_PROD.forEach(t => sel.add(new Option(t, t))); sel.value = it.tipo;
+    sel.onchange = () => { it.tipo = sel.value; it.corrigido = true; };
+    lista.appendChild(d);
+  });
+  $("btnNtSalvar").onclick = salvarNota;
+  box.scrollIntoView({ behavior: "smooth" });
+}
+async function salvarNota() {
+  const n = NT.previa, b = $("btnNtSalvar"); b.disabled = true; b.textContent = "Salvando…";
+  try {
+    if (!NT.linhas) await carregarNotas();
+    const serial = dataParaSerial($("ntData").value), loja = $("ntLoja").value.trim() || "Supermercado";
+    const soma = Math.round(n.itens.reduce((a, i) => a + i.total, 0) * 100) / 100;
+    // não grava a mesma nota duas vezes (mesma chave, ou mesma loja + data + total)
+    const ja = NT.linhas.some(v => (n.chave && String(v[2]) === n.chave)) ||
+      (() => { const mesma = NT.linhas.filter(v => Math.round(v[0]) === serial && normal(v[1]) === normal(loja)); return mesma.length && Math.abs(mesma.reduce((a, v) => a + (Number(v[8]) || 0), 0) - soma) < 0.05; })();
+    if (ja && !confirm("Essa nota parece já estar salva (mesma chave ou mesma loja, data e total). Salvar mesmo assim?")) { b.disabled = false; b.textContent = "Salvar nota"; return; }
+    const quem = cfg.ultimoQuem || cfg.pessoas[0];
+    const valores = n.itens.map(i => [serial, loja, n.chave ? "'" + n.chave : "", i.nome, i.tipo, i.qt, i.un, i.unit, i.total, quem]);
+    try { await graph(`${baseWorkbook()}/tables/tblNotas/rows/add`, { method: "POST", body: JSON.stringify({ values: valores }) }); }
+    catch (e) {
+      // a Microsoft pode ter gravado e demorado a responder: confere antes de desistir
+      await esperar(4000);
+      const agora = (await graph(`${baseWorkbook()}/tables/tblNotas/rows?$select=values`)).value.map(r => r.values[0]);
+      if (agora.filter(v => Math.round(v[0]) === serial && String(v[1]) === loja).length < valores.length) throw e;
+    }
+    // aprende as correções
+    const novas = n.itens.filter(i => i.corrigido).map(i => [normProd(i.nome), i.tipo]).filter(([p]) => p && !NT.regras.some(r => r[0] === p));
+    if (novas.length) await graph(`${baseWorkbook()}/tables/tblNotasRegras/rows/add`, { method: "POST", body: JSON.stringify({ values: novas }) });
+    aviso(`✅ Nota salva: ${n.itens.length} itens, ${brl(soma)}.`);
+    const dt = $("ntData").value;
+    NT.mes = Math.round((Date.UTC(Number(dt.slice(0, 4)), Number(dt.slice(5, 7)) - 1, 1) - Date.UTC(1899, 11, 30)) / 86400000);
+    NT.previa = null; $("ntPrevia").innerHTML = ""; $("ntTexto").value = "";
+    await abrirNotas();
+  } catch (e) { b.disabled = false; b.textContent = "Salvar nota"; aviso("Não consegui salvar a nota: " + e.message, "erro"); }
+}
+function desenharNotas() {
+  const L = NT.linhas, alvo = $("ntConteudo"), chips = $("ntMeses"); alvo.innerHTML = ""; chips.innerHTML = "";
+  const mesDe = s => { const d = new Date(Date.UTC(1899, 11, 30) + s * 86400000); return Math.round((Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) - Date.UTC(1899, 11, 30)) / 86400000); };
+  if (!L.length) { alvo.innerHTML = '<div class="card carregando">Nenhuma nota salva ainda. Cole a primeira acima.</div>'; chips.parentElement.style.display = "none"; return; }
+  chips.parentElement.style.display = "";
+  const meses = [...new Set(L.map(v => mesDe(v[0])))].sort((a, b) => a - b);
+  if (!NT.mes || !meses.includes(NT.mes)) NT.mes = meses[meses.length - 1];
+  meses.forEach(m => { const b = document.createElement("button"); b.type = "button"; b.className = "chip" + (m === NT.mes ? " ativo" : ""); b.textContent = serialParaMes(m); b.onclick = () => { NT.mes = m; desenharNotas(); }; chips.appendChild(b); });
+  chips.querySelector(".ativo")?.scrollIntoView({ inline: "center", block: "nearest" });
+  const doMes = L.filter(v => mesDe(v[0]) === NT.mes), tot = doMes.reduce((a, v) => a + (Number(v[8]) || 0), 0);
+  const ant = L.filter(v => mesDe(v[0]) === addMes(NT.mes, -1));
+  // por tipo
+  const g = {}; doMes.forEach(v => (g[v[4]] ||= []).push(v));
+  const c = document.createElement("div"); c.className = "card";
+  c.innerHTML = `<h2>${serialParaMes(NT.mes)} · por tipo de produto</h2><div class="frase" style="margin:4px 0 8px"><b>${brl(tot)}</b> em ${new Set(doMes.map(v => v[1] + "|" + Math.round(v[0]))).size} notas</div>`;
+  Object.entries(g).map(([t, vs]) => ({ t, vs, s: vs.reduce((a, v) => a + (Number(v[8]) || 0), 0) })).sort((a, b) => b.s - a.s).forEach(x => {
+    const sa = ant.filter(v => v[4] === x.t).reduce((a, v) => a + (Number(v[8]) || 0), 0);
+    const el = document.createElement("div"); el.className = "cmpLinha";
+    el.innerHTML = `<div class="cmpTopo"><span class="n"></span><span class="v">${brl(x.s)}</span></div>
+      <div class="barra"><i style="width:${Math.round(x.s / tot * 100)}%"></i></div>
+      <div class="cmpSub"><span>${Math.round(x.s / tot * 100)}% · ${x.vs.length} itens</span><span>${ant.length ? `mês anterior ${brl(sa)}` : ""}</span></div>
+      <div class="cmpItens" style="display:none"></div>`;
+    el.querySelector(".n").textContent = x.t;
+    const box = el.querySelector(".cmpItens");
+    el.onclick = () => {
+      const vis = box.style.display === "none"; box.style.display = vis ? "" : "none";
+      if (vis) { box.innerHTML = ""; x.vs.sort((a, b) => b[8] - a[8]).forEach(v => {
+        const it = document.createElement("div"); it.className = "itemCat";
+        it.innerHTML = `<span><span class="d"></span><small></small></span><b>${brl(Number(v[8]) || 0)}</b>`;
+        it.querySelector(".d").textContent = v[3]; it.querySelector("small").textContent = `${serialParaTexto(v[0])} · ${v[1]} · ${String(v[5]).replace(".", ",")} ${v[6]} × ${brl(Number(v[7]) || 0)}`;
+        it.onclick = ev => { ev.stopPropagation(); historicoProduto(v[3]); }; box.appendChild(it); }); }
+    };
+    c.appendChild(el);
+  });
+  alvo.appendChild(c);
+  // notas do mês
+  const notas = {}; doMes.forEach(v => { const k = v[1] + "|" + Math.round(v[0]); (notas[k] ||= { loja: v[1], data: v[0], itens: 0, tot: 0 }); notas[k].itens++; notas[k].tot += Number(v[8]) || 0; });
+  const c2 = document.createElement("div"); c2.className = "card";
+  c2.innerHTML = `<h2>Notas do mês</h2>`;
+  Object.values(notas).sort((a, b) => b.data - a.data).forEach(nn => c2.insertAdjacentHTML("beforeend", `<div class="projLinha"><span>${serialParaTexto(nn.data)} · ${nn.loja.replace(/</g, "&lt;")} <small style="color:#666">· ${nn.itens} itens</small></span><b>${brl(nn.tot)}</b></div>`));
+  alvo.appendChild(c2);
+  // preço de um produto ao longo do tempo
+  const c3 = document.createElement("div"); c3.className = "card";
+  c3.innerHTML = `<h2>Histórico de preço</h2><input id="ntBusca" placeholder="Digite um produto (ex.: arroz, leite, picanha)"><div id="ntHist"></div>`;
+  alvo.appendChild(c3);
+  $("ntBusca").oninput = () => historicoProduto($("ntBusca").value, true);
+}
+function historicoProduto(nome, digitando) {
+  const box = $("ntHist"); if (!box) return;
+  if (!digitando) { $("ntBusca").value = nome; $("ntBusca").scrollIntoView({ behavior: "smooth", block: "center" }); }
+  const t = normProd(nome); if (t.length < 3) { box.innerHTML = ""; return; }
+  const ls = NT.linhas.filter(v => normProd(v[3]).includes(t)).sort((a, b) => b[0] - a[0]).slice(0, 25);
+  if (!ls.length) { box.innerHTML = '<small>Nada encontrado.</small>'; return; }
+  const precos = ls.map(v => Number(v[7]) || 0), min = Math.min(...precos), max = Math.max(...precos);
+  box.innerHTML = `<small style="display:block;margin:6px 0">${ls.length} compras · menor ${brl(min)} · maior ${brl(max)}</small>` +
+    ls.map(v => `<div class="projLinha"><span>${serialParaTexto(v[0])} · ${String(v[3]).replace(/</g, "&lt;")}<br><small style="color:#666">${String(v[1]).replace(/</g, "&lt;")} · ${String(v[5]).replace(".", ",")} ${v[6]}</small></span><b>${brl(Number(v[7]) || 0)}</b></div>`).join("");
 }
 
 // ---------- fechar mês (Config!B14 = Último mês realizado) ----------
