@@ -169,6 +169,7 @@
   .ntItem { display:grid; grid-template-columns:1fr auto; gap:2px 8px; padding:8px 0; border-bottom:1px solid #eee; font-size:.86rem; }
   .ntItem .n { font-weight:600; } .ntItem .v { text-align:right; font-weight:700; } .ntItem .q { color:#666; font-size:.76rem; }
   .ntItem select { grid-column:1/-1; margin:2px 0 0; padding:6px 8px; font-size:.82rem; }
+  .btnCam { display:block; text-align:center; background:var(--cor); color:#fff; border-radius:10px; padding:13px; font-weight:600; margin:8px 0 10px; cursor:pointer; }
   /* investimentos */
   .invAtivo { padding:10px 0; border-bottom:1px solid #eee; }
   .invAtivo:last-child { border-bottom:0; }
@@ -365,7 +366,11 @@
   <section class="vista" id="vNotas">
     <div class="card">
       <h2>Nova nota</h2>
-      <small>Leia o QR Code do cupom com a câmera do iPhone, abra a página da Sefaz, selecione tudo (toque e segure → Selecionar tudo), copie e cole aqui.</small>
+      <label class="btnCam" for="ntFoto">📷 Fotografar QR Code do cupom</label>
+      <input type="file" id="ntFoto" accept="image/*" capture="environment" style="display:none">
+      <div id="ntQr"></div>
+      <small>Ou leia o QR Code com a câmera do iPhone. Na página da Sefaz: toque e segure → Selecionar tudo → Copiar, e cole aqui.</small>
+      <button type="button" class="sec" id="btnNtColar" style="margin:8px 0 0">📋 Colar e ler</button>
       <textarea id="ntTexto" style="min-height:120px;font-size:14px;margin-top:8px" placeholder="Cole aqui o texto da nota fiscal (NFC-e)"></textarea>
       <button type="button" id="btnNtLer">Ler nota</button>
     </div>
@@ -452,7 +457,7 @@
   <button type="button" data-v="vOrc"><span>🗂️</span>Orçamento</button>
   <button type="button" data-v="vImp"><span>📥</span>Importar lançamentos</button>
   <button type="button" data-v="cfg"><span>⚙️</span>Configurações</button>
-  <div id="versaoApp" style="font-size:.7rem;color:#999;text-align:center;padding:6px 0 2px">Versão 03/12 · 23h30</div>
+  <div id="versaoApp" style="font-size:.7rem;color:#999;text-align:center;padding:6px 0 2px">Versão 04/12 · 00h20</div>
 </nav>
 
 <div id="modalDet" role="dialog" aria-modal="true">
@@ -3680,8 +3685,11 @@ const PERGUNTAS = [
   { id: "rec", t: "Quanto recebi?", campos: ["catRec"] },
   { id: "conta", t: "Quanto gastei por cartão ou conta?", campos: [] },
   { id: "pessoa", t: "Quanto cada um gastou?", campos: [], semPessoa: true },
-  { id: "mes", t: "Como foram meus gastos mês a mês?", campos: [] }
+  { id: "mes", t: "Como foram meus gastos mês a mês?", campos: [] },
+  { id: "parc", t: "Quanto tenho de parcelas nos próximos meses?", campos: ["rec"], semPeriodo: true }
 ];
+// descrição sem o "(3/10)" no fim, mantendo maiúsculas
+const semParcelaTexto = d => String(d).replace(/\s*\(?\s*\d{1,2}\s*\/\s*\d{1,2}\s*\)?\s*$/, "").trim();
 const PERIODOS = [["mes", "Este mês"], ["ant", "Mês passado"], ["3m", "Últimos 3 meses"], ["6m", "Últimos 6 meses"], ["12m", "Últimos 12 meses"], ["ano", "Este ano"], ["anoAnt", "Ano passado"]];
 (function () {
   PERGUNTAS.forEach(q => $("pgQ").add(new Option(q.t, q.id)));
@@ -3699,6 +3707,7 @@ function camposPergunta() {
     box.innerHTML = `<label for="pgCat">Tipo de receita</label><select id="pgCat"><option value="">Todas</option></select>`;
     LISTAS.categorias.filter(c => c[2] === "Receita").forEach(c => $("pgCat").add(new Option(c[0], c[0])));
   }
+  if (q.campos.includes("rec")) box.innerHTML = `<label style="display:flex;gap:8px;align-items:center;font-weight:400"><input type="checkbox" id="pgRec" style="width:auto;margin:0"> Incluir recorrentes (assinaturas, escola, seguro…)</label>`;
   if (q.campos.includes("texto")) box.innerHTML = `<label for="pgTxt">Loja ou palavra</label><input id="pgTxt" placeholder="Ex.: atacarejo, uber, ifood">`;
   $("pgPer").parentElement.querySelector('label[for="pgPer"]').style.display = $("pgPer").style.display = q.semPeriodo ? "none" : "";
   $("pgPes").parentElement.querySelector('label[for="pgPes"]').style.display = $("pgPes").style.display = q.semPessoa ? "none" : "";
@@ -3810,6 +3819,49 @@ async function responder() {
       const todos = desp.filter(l => l.comp >= ini && l.comp <= fim);
       frase(`Total de despesas (${perTxt}): <b>${brl(soma(todos))}</b>. Por quem usou o cartão ou a conta, e por quem paga a conta:`);
       tabela(cfg.pessoas.map(p => [p, brl(soma(todos.filter(l => l.pessoa === p))), `paga ${brl(soma(todos.filter(l => dono(l) === p)))} pelas contas e cartões dele(a)`]));
+    } else if (q === "parc") {
+      // parcelas nas faturas dos próximos meses (cartão), pelo dono do cartão
+      const h = serialHoje(), comRec = $("pgRec").checked;
+      if (!linhasTabela) linhasTabela = (await graph(urlTabela() + "/rows?$select=index,values")).value.map(r => ({ index: r.index, v: r.values[0] }));
+      const colsT = await lerColunas(), iO = colsT.findIndex(c => /o que comprei/i.test(c));
+      const nomesRec = new Set(linhasTabela.filter(r => iO >= 0 && String(r.v[iO]).startsWith(MARCA_REC)).map(r => normal(String(r.v[iO]).slice(MARCA_REC.length))));
+      const ehRec = l => nomesRec.has(semParcela(l.desc));
+      const fut = fat.base.linhas.filter(l => l.forma === "Cartão" && l.mesImp > h && l.tipo !== "Receita" && daPes(l));
+      const usa = fut.filter(l => comRec || !ehRec(l)), rec = fut.filter(ehRec);
+      const mesesF = [...new Set(usa.map(l => l.mesImp))].sort((a, b) => a - b);
+      // agrupa as parcelas de uma mesma compra
+      const compras = porGrupo(usa, l => semParcela(l.desc) + "|" + (l.conta || "") + "|" + Math.round(l.val * 100));
+      const ultimo = mesesF[mesesF.length - 1];
+      frase(`${quem === "vocês" ? "Vocês têm" : quem + " tem"} <b>${brl(soma(usa))}</b> em parcelas de cartão nas próximas faturas, de ${compras.length} compra${compras.length === 1 ? "" : "s"}` +
+        (ultimo ? `, até <b>${serialParaMes(ultimo)}</b>` : "") + "." +
+        (!comRec && rec.length ? ` Fora os recorrentes lançados no cartão (assinaturas, escola…): mais ${brl(soma(rec))}.` : ""));
+      card.insertAdjacentHTML("beforeend", "<h2 style='margin-top:8px'>Por fatura</h2>");
+      const blocoMes = document.createElement("div"); card.appendChild(blocoMes);
+      mesesF.forEach(m => {
+        const ls = usa.filter(l => l.mesImp === m).sort((a, b) => b.val - a.val);
+        const el = document.createElement("div"); el.className = "cmpLinha";
+        el.innerHTML = `<div class="cmpTopo"><span class="n">Fatura de ${serialParaMes(m)}</span><span class="v">${brl(soma(ls))}</span></div>
+          <div class="cmpSub"><span>${ls.length} parcela${ls.length === 1 ? "" : "s"}</span><span>toque para ver</span></div><div class="cmpItens" style="display:none"></div>`;
+        const box = el.querySelector(".cmpItens");
+        el.onclick = () => {
+          const vis = box.style.display === "none"; box.style.display = vis ? "" : "none";
+          if (vis && !box.children.length) ls.forEach(l => {
+            const it = document.createElement("div"); it.className = "itemCat";
+            it.innerHTML = '<span><span class="d"></span><small></small></span><b></b>';
+            it.querySelector(".d").textContent = l.desc;
+            it.querySelector("small").textContent = [l.conta, l.cat, !l.pessoa ? "" : pes === "Casal" ? l.pessoa : l.pessoa !== pes ? "usado por " + l.pessoa : ""].filter(Boolean).join(" · ");
+            it.querySelector("b").textContent = brl(l.val);
+            it.onclick = ev => { ev.stopPropagation(); abrirLinha(l); }; box.appendChild(it);
+          });
+        };
+        blocoMes.appendChild(el);
+      });
+      card.insertAdjacentHTML("beforeend", "<h2 style='margin-top:12px'>Compras parceladas (o que falta pagar)</h2>");
+      const top = compras.slice(0, 40);
+      tabela(top.map(x => {
+        const ms = x.v.map(l => l.mesImp).sort((a, b) => a - b), l0 = x.v[0];
+        return [semParcelaTexto(l0.desc), brl(x.t), `${x.v.length}x de ${brl(l0.val)} · ${serialParaMes(ms[0])} a ${serialParaMes(ms[ms.length - 1])} · ${l0.conta}${l0.pessoa && l0.pessoa !== pes ? " · " + l0.pessoa : ""}`];
+      }), i => abrirLinha(top[i].v.sort((a, b) => a.mesImp - b.mesImp)[0]));
     } else if (q === "mes") {
       frase(`Despesas mês a mês (${perTxt}), pela data da compra:`);
       tabela(meses.map(m => { const ls = doPer.filter(l => l.comp === m), g = porGrupo(ls, l => l.cat); return [serialParaMes(m), brl(soma(ls)), g.slice(0, 2).map(x => `${x.k} ${brl0(x.t)}`).join(" · ")]; }));
@@ -4025,6 +4077,81 @@ function historicoProduto(nome, digitando) {
   box.innerHTML = `<small style="display:block;margin:6px 0">${ls.length} compras · menor ${brl(min)} · maior ${brl(max)}</small>` +
     ls.map(v => `<div class="projLinha"><span>${serialParaTexto(v[0])} · ${String(v[3]).replace(/</g, "&lt;")}<br><small style="color:#666">${String(v[1]).replace(/</g, "&lt;")} · ${String(v[5]).replace(".", ",")} ${v[6]}</small></span><b>${brl(Number(v[7]) || 0)}</b></div>`).join("");
 }
+
+
+// ---------- QR Code do cupom pela câmera ----------
+let jsQRpronto = null;
+function carregarJsQR() {
+  if (window.jsQR) return Promise.resolve();
+  if (jsQRpronto) return jsQRpronto;
+  const fontes = ["https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js", "https://unpkg.com/jsqr@1.4.0/dist/jsQR.js"];
+  jsQRpronto = (async () => {
+    for (const src of fontes) {
+      try {
+        await new Promise((ok, erro) => { const sc = document.createElement("script"); sc.src = src; sc.onload = ok; sc.onerror = erro; document.head.appendChild(sc); });
+        if (window.jsQR) return;
+      } catch {}
+    }
+    jsQRpronto = null; throw new Error("não consegui carregar o leitor de QR Code (sem internet?)");
+  })();
+  return jsQRpronto;
+}
+async function lerQrDaFoto(arquivo) {
+  const img = await new Promise((ok, erro) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => erro(new Error("não consegui abrir a foto")); i.src = URL.createObjectURL(arquivo); });
+  // tenta o leitor nativo (quando existir) e depois o jsQR em alguns tamanhos
+  if ("BarcodeDetector" in window) {
+    try { const r = await new BarcodeDetector({ formats: ["qr_code"] }).detect(img); if (r[0]?.rawValue) return r[0].rawValue; } catch {}
+  }
+  await carregarJsQR();
+  for (const lado of [1600, 1000, 700, 2400]) {
+    const esc = Math.min(1, lado / Math.max(img.naturalWidth, img.naturalHeight));
+    const w = Math.round(img.naturalWidth * esc), h = Math.round(img.naturalHeight * esc);
+    const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
+    const cx = cv.getContext("2d", { willReadFrequently: true }); cx.drawImage(img, 0, 0, w, h);
+    const r = window.jsQR(cx.getImageData(0, 0, w, h).data, w, h, { inversionAttempts: "attemptBoth" });
+    if (r && r.data) return r.data;
+  }
+  return null;
+}
+// texto visível de uma página HTML (para quando a Sefaz deixar o app baixar a nota)
+function textoDoHtml(html) {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  doc.querySelectorAll("script,style").forEach(e => e.remove());
+  const blocos = [];
+  doc.body.querySelectorAll("*").forEach(e => { if (e.children.length === 0 && e.textContent.trim()) blocos.push(e.textContent.trim()); });
+  return blocos.join("\n");
+}
+$("ntFoto").onchange = async ev => {
+  const arq = ev.target.files && ev.target.files[0]; ev.target.value = "";
+  if (!arq) return;
+  const box = $("ntQr"); box.innerHTML = '<div class="carregando" style="padding:6px 0">Lendo o QR Code…</div>';
+  try {
+    const url = await lerQrDaFoto(arq);
+    if (!url) { box.innerHTML = ""; return aviso("Não achei o QR Code na foto. Tente de novo mais perto, com o QR Code inteiro e bem iluminado.", "erro"); }
+    if (!/^https?:\/\//i.test(url)) { box.innerHTML = ""; return aviso("O QR Code não é de nota fiscal: " + url.slice(0, 60), "erro"); }
+    // tenta baixar a nota direto; a maioria das Sefaz bloqueia, então fica o botão para abrir
+    try {
+      const r = await fetch(url);
+      if (r.ok) {
+        const n = lerNota(textoDoHtml(await r.text()));
+        if (n.itens.length) { box.innerHTML = ""; NT.previa = n; desenharPrevia(); return; }
+      }
+    } catch {}
+    box.innerHTML = "";
+    const a = document.createElement("a"); a.href = url; a.target = "_blank"; a.rel = "noopener"; a.className = "btnCam";
+    a.style.background = "#1e7b34"; a.textContent = "✅ QR Code lido · Abrir a nota na Sefaz";
+    box.appendChild(a);
+    box.insertAdjacentHTML("beforeend", '<small style="display:block;margin-bottom:6px">Na página da nota: toque e segure → Selecionar tudo → Copiar. Volte aqui e toque em “Colar e ler”.</small>');
+  } catch (e) { box.innerHTML = ""; aviso("Não consegui ler a foto: " + e.message, "erro"); }
+};
+$("btnNtColar").onclick = async () => {
+  try {
+    const t = await navigator.clipboard.readText();
+    if (t && t.trim()) $("ntTexto").value = t;
+  } catch { /* sem permissão: usa o que estiver colado no campo */ }
+  if (!$("ntTexto").value.trim()) return aviso("Copie o texto da nota na página da Sefaz e toque de novo (ou cole no campo).", "erro");
+  $("btnNtLer").click();
+};
 
 // ---------- fechar mês (Config!B14 = Último mês realizado) ----------
 async function fecharMes(serial) {
