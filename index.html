@@ -284,6 +284,9 @@
       <label for="conta">Qual cartão</label>
       <select id="conta"></select>
     </div>
+    <label id="boxEstorno" style="display:flex;gap:8px;align-items:center;font-weight:500;margin-top:10px">
+      <input type="checkbox" id="estorno" style="width:auto;margin:0"> ↩️ Estorno / crédito na fatura (diminui a fatura)
+    </label>
     <div id="contaAuto" class="info-auto"></div>
 
     <label for="categoria">Categoria</label>
@@ -457,7 +460,7 @@
   <button type="button" data-v="vOrc"><span>🗂️</span>Orçamento</button>
   <button type="button" data-v="vImp"><span>📥</span>Importar lançamentos</button>
   <button type="button" data-v="cfg"><span>⚙️</span>Configurações</button>
-  <div id="versaoApp" style="font-size:.7rem;color:#999;text-align:center;padding:6px 0 2px">Versão 04/12 · 00h20</div>
+  <div id="versaoApp" style="font-size:.7rem;color:#999;text-align:center;padding:6px 0 2px">Versão 05/12 · 07h40</div>
 </nav>
 
 <div id="modalDet" role="dialog" aria-modal="true">
@@ -670,8 +673,11 @@ document.querySelectorAll('input[name="forma"]').forEach(r => r.onchange = () =>
 });
 $("conta").onchange = mostrarContaAuto;
 $("categoria").addEventListener("change", mostrarContaAuto);
+const ehEstorno = () => tipo() === "Despesa" && forma() === "Cartão" && $("estorno").checked;
 function atualizarParcelas() {
-  $("boxParcelado").style.display = tipo() === "Despesa" && forma() === "Cartão" ? "block" : "none";
+  $("boxEstorno").style.display = tipo() === "Despesa" && forma() === "Cartão" ? "flex" : "none";
+  if (ehEstorno()) document.querySelector('input[name="parcelado"][value="Não"]').checked = true;
+  $("boxParcelado").style.display = tipo() === "Despesa" && forma() === "Cartão" && !ehEstorno() ? "block" : "none";
   $("boxParcelas").style.display = parcelado() ? "block" : "none";
   const total = paraNumero($("valor").value), n = Number($("qtdParcelas").value);
   $("resumoParcela").textContent = parcelado() && !isNaN(total)
@@ -681,6 +687,11 @@ function atualizarParcelas() {
 document.querySelectorAll('input[name="tipo"]').forEach(r => r.onchange = atualizarTipo);
 document.querySelectorAll('input[name="parcelado"]').forEach(r => r.onchange = atualizarParcelas);
 $("qtdParcelas").onchange = atualizarParcelas;
+$("estorno").onchange = () => {
+  atualizarParcelas();
+  $("btnSalvar").textContent = ehEstorno() ? "Salvar estorno" : "Salvar";
+  if (ehEstorno() && !$("categoria").value && LISTAS.categorias.some(c => c[0] === "REEMBOLSO NO CARTÃO")) $("categoria").value = "REEMBOLSO NO CARTÃO";
+};
 // Máscara: digita só números e o valor se forma da direita (1.234,56)
 function formatarValor(num) {
   return num.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -895,6 +906,8 @@ $("form").onsubmit = async ev => {
   // Repasse entre contas: a planilha registra sempre na pessoa Dudu
   // (+) Luana → Dudu   (−) Dudu → Luana
   let valorGravar = total;
+  const estorno = ehEstorno();
+  if (estorno) { valorGravar = -total; d.n = 1; if (!/estorno/i.test(d.oque)) d.oque = "Estorno" + (d.oque ? " · " + d.oque : ""); }
   if (ehTransferencia()) {
     const base = cfg.pessoas.includes("Dudu") ? "Dudu" : cfg.pessoas[0];
     const origem = quem(), destino = outraPessoa();
@@ -922,13 +935,15 @@ $("form").onsubmit = async ev => {
     marcarVisto(linha, cols);
 
     const txt = t === "Despesa" && d.n > 1 ? `${d.n}x de ${brl(Math.round(total / d.n * 100) / 100)} (total ${brl(total)})` : brl(total);
-    aviso(ehTransferencia()
+    aviso(estorno ? `✅ Estorno: ${d.desc} — ${brl(-total)} no ${d.conta} (a fatura diminui).`
+      : ehTransferencia()
       ? `✅ Transferência ${quem()} → ${outraPessoa()}: ${brl(total)} salva no Plano Financeiro!`
       : `✅ ${t === "Outros" ? "Lançamento" : t}: ${d.desc} — ${txt} salvo no Plano Financeiro!`);
     if (finalDoSms && t === "Despesa" && forma() === "Cartão" && $("conta").value) cfg.finais[finalDoSms] = $("conta").value;
     finalDoSms = "";
     cfg.ultimoQuem = d.quem; gravarCfg();
     ["descricao", "valor", "oque", "sms"].forEach(id => $(id).value = "");
+    $("estorno").checked = false; $("btnSalvar").textContent = "Salvar";
     try { sessionStorage.removeItem("smsPendente"); } catch {}
     $("categoria").value = "";
     document.querySelector('input[name="parcelado"][value="Não"]').checked = true;
@@ -1121,12 +1136,13 @@ function lerSms(texto) {
 
   // valor: "R$ 1.234,56", "RS 18,96", "R$1234.56", "valor de 50,00", "BRL 10,00"
   const mValor = sms.match(/(?:R\s?[$S]|BRL)\s*(\d{1,3}(?:\.\d{3})*,\d{2}|\d+,\d{2}|\d+(?:\.\d{2})?)/i)
+    || sms.match(/(?:cr[eé]dito|estorno|devolu[cç][aã]o)\s+(?:de|no valor de)\s*(\d{1,3}(?:\.\d{3})*,\d{2}|\d+,\d{2})/i)
     || sms.match(/valor\s*(?:de\s*)?(\d{1,3}(?:\.\d{3})*,\d{2}|\d+,\d{2})/i);
   if (!mValor) return null;
   const mData = sms.match(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/);
   const final = (sms.match(/final\s*(?:do\s+cart[aã]o\s*)?[:\-]?\s*(\d{4})/i) || sms.match(/\*{2,}\s?(\d{4})/) || [])[1] || "";
   const titular = ((sms.match(/\bp\/\s*(.+?)\s+-\s+/i) || [])[1] || "").trim();
-  const cartao = ((sms.match(/\b(?:no|na)\s+(?:seu\s+|sua\s+)?(?:cart[aã]o\s+)?([A-Za-zÀ-ú][A-Za-zÀ-ú0-9 ]*?)(?=\s+(?:final\b|p\/|-|valor\b)|[.,]|$)/i) || [])[1] || "").trim() || ((sms.match(/azul\s+infinite/i) || [])[0] || "");
+  let cartao = ((sms.match(/\b(?:no|na)\s+(?:seu\s+|sua\s+)?(?:cart[aã]o\s+)?([A-Za-zÀ-ú][A-Za-zÀ-ú0-9 ]*?)(?=\s+(?:final\b|p\/|-|valor\b)|[.,]|$)/i) || [])[1] || "").trim() || ((sms.match(/azul\s+infinite/i) || [])[0] || "");
 
   // ---- loja: tenta padrões conhecidos, do mais específico ao mais genérico ----
   const candidatos = [];
@@ -1157,17 +1173,33 @@ function lerSms(texto) {
     loja = limpa(resto.split(/[,.;]|\s-\s/).map(limpa).filter(x => /[A-Za-zÀ-ú]{2}/.test(x)).sort((x, y) => y.length - x.length)[0] || "");
   }
 
+  // estorno / crédito na fatura: "O credito de 198,00 na fatura do Azul Infinite e referente a compra de 02/12/2026 em LOJA."
+  const estorno = /\b(cr[eé]dito\s+de\b.*\bfatura|estorno|estornad[ao]|devolu[cç][aã]o|reembolso\s+na\s+fatura)/i.test(sms);
+  if (estorno) {
+    const mc = sms.match(/compra\s+de\s+\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\s+em\s+(.+?)\s*\.?\s*$/i);
+    if (mc) loja = limpa(mc[1]).replace(/\s+(Br|BRA|BR)$/i, "").trim();
+    const mf = sms.match(/fatura\s+(?:do|da)\s+(?:cart[aã]o\s+)?(.+?)\s+(?:e\s+|é\s+)?referente/i);
+    if (mf && !/azul|itau|ita[uú]|nubank|essential/i.test(cartao)) cartao = mf[1].trim();
+  }
   let ano = mData && mData[3] ? Number(mData[3]) : new Date().getFullYear();
   if (ano < 100) ano += 2000;
   return {
     loja, titular, cartao, final,
     valor: paraNumero(mValor[1].includes(",") ? mValor[1] : mValor[1].replace(".", ",")),
     data: mData ? `${ano}-${String(mData[2]).padStart(2, "0")}-${String(mData[1]).padStart(2, "0")}` : null,
-    preAut: /pr[eé].?autoriza/i.test(sms),
+    preAut: /pr[eé].?autoriza/i.test(sms), estorno,
     pix: /\bpix\b|d[eé]bito/i.test(sms) && !/cr[eé]dito/i.test(sms)
   };
 }
 
+// compra original de um estorno (mesma data e loja parecida): devolve a categoria dela
+function estornoOriginal(iso, loja, valor) {
+  if (!linhasTabela || !colunas) return null;
+  const k = idxCols(colunas), serial = dataParaSerial(iso), alvo = normal(loja).replace(/[^a-z0-9]/g, "").slice(0, 6);
+  const r = linhasTabela.find(({ v }) => Math.round(v[k.D]) === serial && Number(v[k.V]) > 0 &&
+    ((alvo && normal(v[k.De]).replace(/[^a-z0-9]/g, "").startsWith(alvo)) || Math.abs(Number(v[k.V]) - valor) < 0.01));
+  return r ? String(r.v[k.C]) : null;
+}
 // cartão de cada final (aprendido: na 1ª vez você escolhe, o app lembra)
 cfg.finais = Object.assign({ "7978": "AZUL VISA", "8037": "THE ESSENTIAL" }, cfg.finais || {});
 let finalDoSms = "";
@@ -1195,6 +1227,15 @@ $("btnLerSms").onclick = () => {
   if (!escolhido && /azul/i.test(r.cartao)) escolhido = cartoes.find(c => /azul/i.test(c));
   if (escolhido && cartoes.includes(escolhido)) $("conta").value = escolhido; else $("conta").value = "";
   if (r.preAut) $("oque").value = "Pré-autorização";
+  $("estorno").checked = !!r.estorno; $("btnSalvar").textContent = r.estorno ? "Salvar estorno" : "Salvar";
+  if (r.estorno) {
+    // o crédito entra hoje na fatura; a data do SMS é a da compra original
+    if (r.data) $("oque").value = `Estorno da compra de ${r.data.split("-").reverse().join("/")}`;
+    hoje();
+    // usa a categoria da compra original, se ela estiver lançada; senão "REEMBOLSO NO CARTÃO"
+    const orig = r.data ? estornoOriginal(r.data, r.loja, r.valor) : null;
+    $("categoria").value = orig ? orig : (LISTAS.categorias.some(c => c[0] === "REEMBOLSO NO CARTÃO") ? "REEMBOLSO NO CARTÃO" : "");
+  }
   atualizarParcelas(); mostrarContaAuto();
   const quemTxt = r.titular ? ` (titular: ${r.titular})` : "";
   const avisarRec = () => {
@@ -1205,6 +1246,7 @@ $("btnLerSms").onclick = () => {
   if (!fat.base && conta) carregarBaseFaturas().then(avisarRec).catch(() => {});
   if (avisarRec()) { /* aviso já mostrado */ }
   else if (!r.loja) aviso(`Peguei valor e data, mas não identifiquei a loja. Confira a descrição.`);
+  else if (r.estorno) aviso(`↩️ Estorno de ${brl(r.valor)}${$("conta").value ? " no " + $("conta").value : ""}: vai diminuir a fatura. Confira e salve.`);
   else if ($("conta").value || forma() !== "Cartão") aviso(`SMS lido${quemTxt}. Escolha a categoria e salve.`);
   else aviso(`SMS lido${quemTxt}. Escolha qual cartão é o ${r.cartao || "cartão"}${r.final ? " final " + r.final : ""} — vou lembrar nas próximas vezes.`);
 };
@@ -1876,7 +1918,7 @@ function lerListaImportacao(texto) {
     } else it.erros.push("data inválida");
     it.desc = p[1] || ""; if (!it.desc) it.erros.push("sem descrição");
     it.valor = paraNumero((p[2] || "").replace(/^R\$\s*/i, ""));
-    if (isNaN(it.valor) || it.valor <= 0) it.erros.push("valor inválido");
+    if (isNaN(it.valor) || it.valor === 0) it.erros.push("valor inválido");
     // categoria (aceita sem acento / minúsculas)
     const cat = LISTAS.categorias.find(c => normal(c[0]) === normal(p[3]));
     if (cat) { it.cat = cat[0]; it.tipo = cat[2]; } else it.erros.push(`categoria "${p[3] || ""}" não existe`);
@@ -1892,6 +1934,11 @@ function lerListaImportacao(texto) {
     // parcelas
     const n = parseInt(p[6], 10);
     it.n = it.tipo === "Receita" ? "" : (n > 0 ? n : 1);
+    if (it.valor < 0) {
+      // valor negativo só como estorno no cartão: 1 parcela, diminui a fatura
+      if (!(LISTAS.contas.find(c => c[0] === it.conta) || [])[1] || (LISTAS.contas.find(c => c[0] === it.conta) || [])[1] !== "Cartão" || it.tipo !== "Despesa") it.erros.push("valor negativo só vale para estorno no cartão");
+      it.n = 1;
+    }
     it.oque = p[7] || "";
     itens.push(it);
   });
