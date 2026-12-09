@@ -159,6 +159,8 @@
   .stat { font-size:.68rem; font-weight:700; border-radius:4px; padding:1px 6px; }
   .stat.ok { background:#e6f4ea; color:#1e7b34; } .stat.at { background:#fff4e0; color:#a15c00; } .stat.est { background:#fde8e8; color:#c62828; } .stat.fec { background:#eee; color:#666; }
   .cmpItens { padding:4px 0 2px 8px; }
+  #fabLancar { position:fixed; right:18px; bottom:calc(20px + env(safe-area-inset-bottom)); width:58px; height:58px; border-radius:50%;
+    font-size:30px; line-height:1; padding:0; margin:0; box-shadow:0 4px 14px rgba(0,0,0,.25); z-index:15; display:none; }
   /* perguntas e notas */
   .resp h2 { font-size:1rem; } .resp .frase { font-size:1.02rem; line-height:1.45; margin:6px 0 10px; }
   .resp .frase b { color:var(--cor); }
@@ -460,7 +462,7 @@
   <button type="button" data-v="vOrc"><span>🗂️</span>Orçamento</button>
   <button type="button" data-v="vImp"><span>📥</span>Importar lançamentos</button>
   <button type="button" data-v="cfg"><span>⚙️</span>Configurações</button>
-  <div id="versaoApp" style="font-size:.7rem;color:#999;text-align:center;padding:6px 0 2px">Versão 05/12 · 07h40</div>
+  <div id="versaoApp" style="font-size:.7rem;color:#999;text-align:center;padding:6px 0 2px">Versão 08/12 · 23h20</div>
 </nav>
 
 <div id="modalDet" role="dialog" aria-modal="true">
@@ -473,6 +475,7 @@
   </div>
 </div>
 
+<button type="button" id="fabLancar" aria-label="Lançar despesa ou receita">＋</button>
 <div id="modalOrc" role="dialog" aria-modal="true">
   <div class="caixa">
     <h3 id="moTitulo"></h3>
@@ -725,7 +728,7 @@ const brl = v => Number(v).toLocaleString("pt-BR", { style: "currency", currency
 
 // ===== Login Microsoft (MSAL) =====
 const ESCOPOS = ["Files.ReadWrite", "User.Read"];
-let msal = null, conta = null;
+let msal = null, conta = null, veioSms = false;
 const FONTES_MSAL = [
   "https://cdn.jsdelivr.net/npm/@azure/msal-browser@2.38.3/lib/msal-browser.min.js",
   "https://unpkg.com/@azure/msal-browser@2.38.3/lib/msal-browser.min.js",
@@ -757,7 +760,9 @@ async function iniciarMsal() {
   const r = await msal.handleRedirectPromise();
   conta = r?.account || msal.getAllAccounts()[0] || null;
   $("btnConta").textContent = conta ? "Sair" : "Entrar";
-  if (conta) { carregarListas(); carregarUltimos(); }
+  if (conta) { carregarUltimos(); try { await carregarListas(); } catch {} }
+  // página inicial: Previsão (com SMS chegando pelo Atalho, fica no Lançar)
+  if (!veioSms && document.querySelector(".vista.ativa")?.id === "vLancar") abrirAba("vPrev");
 }
 $("btnConta").onclick = () => {
   if (!msal) return iniciarMsal();
@@ -1274,6 +1279,7 @@ function abrirAba(id) {
   const t = { vLancar: null, vPrev: "📈 Previsão", vFat: "💳 Faturas", vImp: "📥 Importar", vAluRec: "🏢 Aluguel SP", vAluDesp: "🏠 Moradia Recife", vOrc: "🗂️ Orçamento", vComp: "📊 Orçado × Realizado", vInv: "💹 Investimentos", vNotas: "🧾 Notas fiscais", vPerg: "🤖 Perguntas" }[id];
   if (t) { $("titulo").textContent = t; $("topo").className = ""; } else atualizarTipo();
   window.scrollTo(0, 0);
+  $("fabLancar").style.display = id === "vLancar" ? "none" : "block";
   if (!conta) return;
   if (id === "vPrev" && !prev.carregado) carregarPrevisao();
   if (id === "vFat" && !fat.carregado) carregarFaturas();
@@ -1417,6 +1423,11 @@ function desenharPrevisao() {
   const L = nome => linhas.find(l => l.rot.toUpperCase().startsWith(nome.toUpperCase()));
   const val = nome => (L(nome)?.vals[im]) || 0;
   const alvo = $("prevConteudo"); alvo.innerHTML = "";
+  // velocímetro do orçamento do mês (preenchido em seguida, sem travar a tela)
+  const cg = document.createElement("div"); cg.className = "card"; cg.id = "prevGauge";
+  cg.innerHTML = '<div class="carregando" style="padding:4px 0">Calculando o orçamento do mês…</div>';
+  alvo.appendChild(cg);
+  desenharVelocimetro(cg, prev.mes, prev.pessoa);
 
   // resumo (receitas já com repasses entre contas)
   const repLinha = linhas.find(l => /repasses entre contas/i.test(l.rot));
@@ -4200,6 +4211,50 @@ $("btnNtColar").onclick = async () => {
   $("btnNtLer").click();
 };
 
+
+$("fabLancar").onclick = () => abrirAba("vLancar");
+// ---------- Velocímetro: quanto do orçamento do mês já foi usado ----------
+let velocToken = 0;
+async function desenharVelocimetro(box, mesTxt, pessoa) {
+  const meu = ++velocToken;
+  try {
+    if (!fat.base) await carregarBaseFaturas();
+    if (!OB.v) await carregarOrcCompleto();
+    if (meu !== velocToken || !box.isConnected) return;
+    const m = mesTxtParaSerial(mesTxt);
+    const antes = CMP.pessoa; CMP.pessoa = pessoa;
+    const lista = dadosComparativo(m); CMP.pessoa = antes;
+    const orc = lista.reduce((a, c) => a + c.orc, 0), real = lista.reduce((a, c) => a + c.real, 0);
+    const pct = orc > 0 ? real / orc : 0, hoje = serialHoje();
+    const h = new Date(), dias = new Date(h.getFullYear(), h.getMonth() + 1, 0).getDate();
+    const ritmo = m === hoje ? h.getDate() / dias : (m < hoje ? 1 : 0);
+    const cor = pct > 1 ? "var(--erro)" : (m === hoje ? pct > ritmo + 0.1 : pct >= 0.9) ? "#e0a100" : "var(--ok)";
+    // semicírculo: 180° = 100% do orçado (acima de 100% a barra fica cheia e vermelha)
+    const R = 80, cx = 100, cy = 95, ang = f => Math.PI * (1 - Math.min(1, Math.max(0, f)));
+    const pto = f => [cx + R * Math.cos(ang(f)), cy - R * Math.sin(ang(f))];
+    const arco = f => { const [x, y] = pto(f); return `M ${cx - R} ${cy} A ${R} ${R} 0 0 1 ${x.toFixed(1)} ${y.toFixed(1)}`; };
+    const [mx, my] = pto(ritmo), [mx2, my2] = [cx + (R + 12) * Math.cos(ang(ritmo)), cy - (R + 12) * Math.sin(ang(ritmo))];
+    const resta = orc - real;
+    box.innerHTML = `<h2 style="display:flex;justify-content:space-between;align-items:center">Orçamento de ${mesTxt}<small style="font-weight:400;color:#666">${pessoa}</small></h2>
+      <div style="position:relative;max-width:280px;margin:0 auto">
+        <svg viewBox="0 0 200 110" width="100%" role="img" aria-label="${Math.round(pct * 100)}% do orçamento usado">
+          <path d="${arco(1)}" fill="none" stroke="#e9edf2" stroke-width="16" stroke-linecap="round"/>
+          ${pct > 0 ? `<path d="${arco(pct)}" fill="none" stroke="${cor}" stroke-width="16" stroke-linecap="round"/>` : ""}
+          ${m === hoje ? `<line x1="${mx.toFixed(1)}" y1="${my.toFixed(1)}" x2="${mx2.toFixed(1)}" y2="${my2.toFixed(1)}" stroke="#333" stroke-width="2.5" opacity=".6"/>` : ""}
+          <text x="100" y="80" text-anchor="middle" font-size="30" font-weight="700" fill="${cor}">${Math.round(pct * 100)}%</text>
+          <text x="100" y="100" text-anchor="middle" font-size="9.5" fill="#666">${m === hoje ? `dia ${h.getDate()} de ${dias}` : m < hoje ? "mês encerrado" : "ainda não começou"}</text>
+        </svg>
+      </div>
+      <div class="grade" style="margin-top:6px">
+        <div class="kpi"><div class="r">Usado</div><div class="n ${real > orc ? "neg" : ""}">${brl0(real)}</div></div>
+        <div class="kpi"><div class="r">Orçado</div><div class="n">${brl0(orc)}</div></div>
+      </div>
+      <small style="display:block;margin-top:6px">${resta >= 0 ? `Ainda pode gastar <b>${brl(resta)}</b>` : `Passou <b style="color:var(--erro)">${brl(-resta)}</b> do orçado`} nas despesas variáveis e recorrentes do cartão.${m === hoje ? " A marca preta mostra até onde o gasto deveria ir hoje." : ""} Toque para ver por categoria.</small>`;
+    box.style.cursor = "pointer";
+    box.onclick = () => { CMP.mes = m; CMP.pessoa = pessoa; document.querySelectorAll('input[name="cmpP"]').forEach(r => r.checked = r.value === pessoa); abrirAba("vComp"); };
+  } catch (e) { if (box.isConnected) box.innerHTML = `<small>Não consegui calcular o orçamento: ${String(e.message).replace(/</g, "&lt;")}</small>`; }
+}
+
 // ---------- fechar mês (Config!B14 = Último mês realizado) ----------
 async function fecharMes(serial) {
   if (!confirm(`Fechar ${serialParaMes(serial)}? A partir daí a planilha considera só o gasto real desse mês.`)) return;
@@ -4237,7 +4292,7 @@ atualizarTipo();
   if (vindo) history.replaceState(null, "", location.pathname);
   let pendente = vindo;
   try { pendente = pendente || sessionStorage.getItem("smsPendente"); } catch {}
-  if (pendente) { $("sms").value = pendente; $("btnLerSms").click(); }
+  if (pendente) { veioSms = true; $("sms").value = pendente; $("btnLerSms").click(); }
 })();
 if (cfg.cache) $("fonteListas").textContent = "Listas da planilha (última leitura).";
 iniciarMsal().catch(e => aviso("Erro no login: " + e.message, "erro"));
