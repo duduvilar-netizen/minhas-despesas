@@ -462,7 +462,7 @@
   <button type="button" data-v="vOrc"><span>🗂️</span>Orçamento</button>
   <button type="button" data-v="vImp"><span>📥</span>Importar lançamentos</button>
   <button type="button" data-v="cfg"><span>⚙️</span>Configurações</button>
-  <div id="versaoApp" style="font-size:.7rem;color:#999;text-align:center;padding:6px 0 2px">Versão 08/12 · 23h20</div>
+  <div id="versaoApp" style="font-size:.7rem;color:#999;text-align:center;padding:6px 0 2px">Versão 09/12 · 02h10</div>
 </nav>
 
 <div id="modalDet" role="dialog" aria-modal="true">
@@ -1342,6 +1342,12 @@ async function gs(url, opcoes = {}, tentativa = 1) {
   if (!resp.ok) {
     const e = await resp.json().catch(() => ({}));
     let m = e?.error?.message || ("Erro " + resp.status);
+    // sessão vencida ou recusada pela Microsoft ("A sessão de destino está inválida"): abre outra e repete
+    if (sid && (/session/i.test(e?.error?.code || "") || /sess[aã]o|session/i.test(m)) && tentativa < 4) {
+      sessao = null;
+      await esperar(800 * tentativa);
+      return gs(url, opcoes, tentativa + 1);
+    }
     if (resp.status === 404 && /worksheets/.test(url)) {
       try {
         const abas = await graph(baseWorkbook() + "/worksheets?$select=name");
