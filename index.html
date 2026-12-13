@@ -159,6 +159,8 @@
   .stat { font-size:.68rem; font-weight:700; border-radius:4px; padding:1px 6px; }
   .stat.ok { background:#e6f4ea; color:#1e7b34; } .stat.at { background:#fff4e0; color:#a15c00; } .stat.est { background:#fde8e8; color:#c62828; } .stat.fec { background:#eee; color:#666; }
   .cmpItens { padding:4px 0 2px 8px; }
+  #filaStatus { margin-top:8px; font-size:.85rem; background:#eef3f8; color:#334; border-radius:8px; padding:8px 10px; }
+  #filaStatus .err { color:var(--erro); } #filaStatus button { width:auto; margin:6px 6px 0 0; padding:6px 10px; font-size:.8rem; }
   #fabLancar { position:fixed; right:18px; bottom:calc(20px + env(safe-area-inset-bottom)); width:58px; height:58px; border-radius:50%;
     font-size:30px; line-height:1; padding:0; margin:0; box-shadow:0 4px 14px rgba(0,0,0,.25); z-index:15; display:none; }
   /* perguntas e notas */
@@ -313,7 +315,11 @@
     <label for="oque" id="lblOque">O que comprei (opcional)</label>
     <input type="text" id="oque" placeholder="Ex.: Roupas para Nanda">
 
+    <div id="editando" class="nota" style="display:none;background:#fff4e0;color:#7a4500;margin-top:10px">
+      ✏️ Editando um lançamento já salvo. <a href="#" id="cancelarEdicao">Cancelar edição</a>
+    </div>
     <button type="submit" id="btnSalvar">Salvar no Plano Financeiro</button>
+    <div id="filaStatus" style="display:none"></div>
     <div id="fonteListas"></div>
   </form>
 
@@ -462,13 +468,14 @@
   <button type="button" data-v="vOrc"><span>🗂️</span>Orçamento</button>
   <button type="button" data-v="vImp"><span>📥</span>Importar lançamentos</button>
   <button type="button" data-v="cfg"><span>⚙️</span>Configurações</button>
-  <div id="versaoApp" style="font-size:.7rem;color:#999;text-align:center;padding:6px 0 2px">Versão 09/12 · 02h10</div>
+  <div id="versaoApp" style="font-size:.7rem;color:#999;text-align:center;padding:6px 0 2px">Versão 13/12 · 00h40</div>
 </nav>
 
 <div id="modalDet" role="dialog" aria-modal="true">
   <div class="caixa">
     <div id="detConteudo"></div>
     <div class="botoes" style="margin-top:14px">
+      <button type="button" class="sec" id="btnDetEditar" style="display:none">✏️ Editar</button>
       <button type="button" class="perigo" id="btnDetExcluir" style="display:none">🗑 Excluir</button>
       <button type="button" class="sec" id="btnDetFechar">Fechar</button>
     </div>
@@ -761,8 +768,7 @@ async function iniciarMsal() {
   conta = r?.account || msal.getAllAccounts()[0] || null;
   $("btnConta").textContent = conta ? "Sair" : "Entrar";
   if (conta) { carregarUltimos(); try { await carregarListas(); } catch {} }
-  // página inicial: Previsão (com SMS chegando pelo Atalho, fica no Lançar)
-  if (!veioSms && document.querySelector(".vista.ativa")?.id === "vLancar") abrirAba("vPrev");
+  processarFila(); // envia o que ficou pendente da última vez
 }
 $("btnConta").onclick = () => {
   if (!msal) return iniciarMsal();
@@ -922,8 +928,11 @@ $("form").onsubmit = async ev => {
     d.n = 1;
   }
 
+  // edição: mantém a conta original se a pessoa e a forma não mudaram (ex.: receita na conta da Luana)
+  if (editando && forma() !== "Cartão" && !ehTransferencia() && quem() === editando.quem && editando.conta) d.conta = editando.conta;
+
   const btn = $("btnSalvar");
-  btn.disabled = true; btn.textContent = "Salvando…";
+  btn.disabled = true; btn.textContent = editando ? "Salvando alteração…" : "Salvando…";
   try {
     const cols = await lerColunas();
     const mapa = {
@@ -936,14 +945,20 @@ $("form").onsubmit = async ev => {
     if (!cols.some(c => c.toLowerCase() === "data") || !cols.some(c => c.toLowerCase() === "categoria"))
       throw new Error(`a tabela "${cfg.tabela}" não tem as colunas esperadas (Data, Pessoa, Categoria…).`);
 
-    await gravarSemDuplicar(linha, cols);
-    marcarVisto(linha, cols);
-
     const txt = t === "Despesa" && d.n > 1 ? `${d.n}x de ${brl(Math.round(total / d.n * 100) / 100)} (total ${brl(total)})` : brl(total);
-    aviso(estorno ? `✅ Estorno: ${d.desc} — ${brl(-total)} no ${d.conta} (a fatura diminui).`
-      : ehTransferencia()
-      ? `✅ Transferência ${quem()} → ${outraPessoa()}: ${brl(total)} salva no Plano Financeiro!`
-      : `✅ ${t === "Outros" ? "Lançamento" : t}: ${d.desc} — ${txt} salvo no Plano Financeiro!`);
+    const resumo = estorno ? `Estorno: ${d.desc} — ${brl(-total)} no ${d.conta}`
+      : ehTransferencia() ? `Transferência ${quem()} → ${outraPessoa()}: ${brl(total)}`
+      : `${t === "Outros" ? "Lançamento" : t}: ${d.desc} — ${txt}`;
+    if (editando) {
+      await salvarEdicao(linha, cols);
+      aviso(`✅ Alterado: ${resumo}`);
+      sairDaEdicao();
+      carregarUltimos(); invalidarVisoes();
+    } else {
+      // vai para a fila e é enviado em segundo plano: o formulário já fica livre para o próximo
+      filaAdd({ linha, cols, resumo });
+      aviso(`⏳ ${resumo} — enviando… pode lançar o próximo.`);
+    }
     if (finalDoSms && t === "Despesa" && forma() === "Cartão" && $("conta").value) cfg.finais[finalDoSms] = $("conta").value;
     finalDoSms = "";
     cfg.ultimoQuem = d.quem; gravarCfg();
@@ -952,13 +967,130 @@ $("form").onsubmit = async ev => {
     try { sessionStorage.removeItem("smsPendente"); } catch {}
     $("categoria").value = "";
     document.querySelector('input[name="parcelado"][value="Não"]').checked = true;
-    atualizarParcelas(); hoje(); carregarUltimos(); invalidarVisoes();
+    atualizarParcelas(); hoje();
   } catch (e) {
     aviso("Não foi possível salvar: " + e.message, "erro");
   } finally {
-    btn.disabled = false; btn.textContent = "Salvar no Plano Financeiro";
+    btn.disabled = false; btn.textContent = editando ? "Salvar alteração" : "Salvar no Plano Financeiro";
   }
 };
+
+// ===== Fila de envio: o lançamento é gravado em segundo plano =====
+// Fica guardada no celular até a planilha confirmar; se o app fechar no meio,
+// na próxima abertura ele confere se já entrou antes de mandar de novo.
+const FILA_KEY = "filaLancamentos";
+let filaRodando = false;
+const filaLer = () => { try { return JSON.parse(localStorage.getItem(FILA_KEY) || "[]"); } catch { return []; } };
+const filaGravar = f => { try { localStorage.setItem(FILA_KEY, JSON.stringify(f)); } catch {} };
+function filaAdd(item) {
+  const f = filaLer(); f.push({ ...item, id: Date.now() + Math.random(), estado: "novo" }); filaGravar(f);
+  desenharFila(); processarFila();
+}
+function desenharFila() {
+  const f = filaLer(), box = $("filaStatus");
+  if (!f.length) { box.style.display = "none"; box.innerHTML = ""; return; }
+  box.style.display = "block";
+  const erros = f.filter(x => x.estado === "erro"), enviando = f.length - erros.length;
+  box.innerHTML = (enviando ? `⏳ Enviando ${enviando} lançamento${enviando > 1 ? "s" : ""} para a planilha…` : "") +
+    erros.map(x => `<div class="err" style="margin-top:6px">⚠️ Não salvou: ${x.resumo.replace(/</g, "&lt;")}<br><small>${String(x.erro || "").replace(/</g, "&lt;")}</small><br>
+      <button type="button" class="sec" data-r="${x.id}">Tentar de novo</button><button type="button" class="perigo" data-d="${x.id}">Descartar</button></div>`).join("");
+  box.querySelectorAll("[data-r]").forEach(b => b.onclick = () => { const f2 = filaLer(); const it = f2.find(x => String(x.id) === b.dataset.r); if (it) { it.estado = "verificar"; filaGravar(f2); } desenharFila(); processarFila(); });
+  box.querySelectorAll("[data-d]").forEach(b => b.onclick = () => { if (!confirm("Descartar esse lançamento? Ele não foi salvo na planilha.")) return; filaGravar(filaLer().filter(x => String(x.id) !== b.dataset.d)); desenharFila(); });
+}
+async function processarFila() {
+  if (filaRodando || !conta) { desenharFila(); return; }
+  filaRodando = true;
+  let algum = false;
+  try {
+    while (true) {
+      const f = filaLer(), it = f.find(x => x.estado !== "erro");
+      if (!it) break;
+      try {
+        // se já tentou antes (app fechou no meio), confere se a linha já está na planilha
+        if (it.estado !== "novo") {
+          const k = idxCols(it.cols), l = it.linha;
+          const dados = await graph(urlTabela() + "/rows?$select=values");
+          const ja = dados.value.slice(-40).some(r => { const v = r.values[0]; return v[k.D] === l[k.D] && String(v[k.De]) === String(l[k.De]) && Math.abs(Number(v[k.V]) - Number(l[k.V])) < 0.005 && String(v[k.C]) === String(l[k.C]); });
+          if (!ja) { it.estado = "enviando"; filaGravar(f); await gravarSemDuplicar(it.linha, it.cols); }
+        } else {
+          it.estado = "enviando"; filaGravar(f);
+          await gravarSemDuplicar(it.linha, it.cols);
+        }
+        filaGravar(filaLer().filter(x => x.id !== it.id));
+        marcarVisto(it.linha, it.cols);
+        aviso(`✅ ${it.resumo} — salvo no Plano Financeiro!`);
+        algum = true;
+      } catch (e) {
+        const f2 = filaLer(), x = f2.find(y => y.id === it.id);
+        if (x) { x.estado = "erro"; x.erro = e.message; filaGravar(f2); }
+        aviso("Não foi possível salvar: " + it.resumo + " (" + e.message + ")", "erro");
+      }
+      desenharFila();
+    }
+  } finally {
+    filaRodando = false; desenharFila();
+    if (algum) { invalidarVisoes(); carregarUltimos(); }
+  }
+}
+
+const serialParaIso = x => { const d = new Date(Date.UTC(1899, 11, 30) + Math.round(Number(x) || 0) * 86400000); return d.toISOString().slice(0, 10); };
+desenharFila();
+// ===== Editar um lançamento já salvo =====
+let editando = null; // { index, original, quem, conta }
+async function editarLancamento(r) {
+  if (!r) return;
+  const cols = await lerColunas(), k = idxCols(cols), v = r.v;
+  const iO = cols.findIndex(c => /o que comprei/i.test(c));
+  const oque = iO >= 0 ? String(v[iO] ?? "") : "";
+  if (oque.startsWith(MARCA_REC)) return aviso("Recorrentes são alterados pela tela 🗂️ Orçamento.", "erro");
+  if (/^Transferência /.test(oque)) return aviso("Para mudar uma transferência, exclua e lance de novo.", "erro");
+  const cat = String(v[k.C] ?? ""), tp = tipoCategoria(cat) || "Despesa";
+  const ct = LISTAS.contas.find(c => c[0] === v[k.Co]), cartao = ct && ct[1] === "Cartão";
+  const valor = Number(v[k.V]) || 0, n = Number(v[k.N]) || 1;
+  abrirAba("vLancar");
+  document.querySelector(`input[name="tipo"][value="${tp === "Despesa" || tp === "Receita" ? tp : "Outros"}"]`).checked = true;
+  atualizarTipo();
+  const q = String(v[k.P] ?? "").trim();
+  document.querySelectorAll('input[name="quem"]').forEach(x => x.checked = x.value === q);
+  montarContas();
+  if (tp === "Despesa") document.querySelector(`input[name="forma"][value="${cartao ? "Cartão" : document.querySelector('input[name="forma"]:not([value="Cartão"])').value}"]`).checked = true;
+  $("categoria").value = cat;
+  if (cartao) $("conta").value = v[k.Co];
+  $("descricao").value = String(v[k.De] ?? "");
+  $("valor").value = formatarValor(Math.abs(valor));
+  $("oque").value = oque.replace(/^Estorno( · )?/, "");
+  $("data").value = serialParaIso(v[k.D]);
+  $("estorno").checked = valor < 0 && cartao;
+  document.querySelector(`input[name="parcelado"][value="${n > 1 ? "Sim" : "Não"}"]`).checked = true;
+  if (n > 1) $("qtdParcelas").value = n;
+  atualizarParcelas(); mostrarContaAuto();
+  editando = { index: r.index, original: v.slice(), quem: q, conta: String(v[k.Co] ?? "") };
+  $("editando").style.display = "block";
+  $("btnSalvar").textContent = "Salvar alteração";
+  window.scrollTo(0, 0);
+}
+function sairDaEdicao() {
+  editando = null; $("editando").style.display = "none";
+  $("btnSalvar").textContent = "Salvar no Plano Financeiro";
+}
+$("cancelarEdicao").onclick = ev => {
+  ev.preventDefault(); sairDaEdicao();
+  ["descricao", "valor", "oque", "sms"].forEach(id => $(id).value = ""); $("categoria").value = ""; $("estorno").checked = false;
+  document.querySelector('input[name="parcelado"][value="Não"]').checked = true; atualizarParcelas(); hoje();
+};
+async function salvarEdicao(linha, cols) {
+  // confere se a linha ainda é a mesma (outra pessoa pode ter lançado/excluído no meio)
+  let idx = editando.index;
+  const iguais = (a, b) => a.every((x, i) => (x ?? "") === (b[i] ?? "") || (typeof x === "number" && typeof b[i] === "number" && Math.abs(x - b[i]) < 1e-6));
+  let atual = (await graph(`${urlTabela()}/rows/itemAt(index=${idx})?$select=values`)).values[0];
+  if (!iguais(atual, editando.original)) {
+    const todas = (await graph(urlTabela() + "/rows?$select=index,values")).value;
+    const achou = todas.find(r => iguais(r.values[0], editando.original));
+    if (!achou) throw new Error("não achei mais esse lançamento na planilha (foi alterado ou excluído).");
+    idx = achou.index;
+  }
+  await graph(`${urlTabela()}/rows/itemAt(index=${idx})`, { method: "PATCH", body: JSON.stringify({ values: [linha] }) });
+}
 
 // ===== Últimos lançamentos (com exclusão) =====
 let ultimos = [];
@@ -1061,6 +1193,7 @@ function abrirDetalhe({ titulo, valor, receita, tags, campos, podeExcluir }) {
   });
   c.appendChild(ls);
   $("btnDetExcluir").style.display = podeExcluir ? "" : "none";
+  $("btnDetEditar").style.display = podeExcluir ? "" : "none";
   $("modalDet").classList.add("aberto");
 }
 function fecharDetalhe() { $("modalDet").classList.remove("aberto"); detAtual = null; }
@@ -1068,6 +1201,7 @@ let detAtual = null;
 $("btnDetFechar").onclick = fecharDetalhe;
 $("modalDet").onclick = e => { if (e.target.id === "modalDet") fecharDetalhe(); };
 $("btnDetExcluir").onclick = () => { const pos = detAtual; fecharDetalhe(); if (pos !== null) pedirExclusao(pos); };
+$("btnDetEditar").onclick = () => { const pos = detAtual; fecharDetalhe(); if (pos !== null) editarLancamento(ultimos[pos]); };
 
 // lançamento da aba Lançar (todas as colunas da tblEntrada)
 async function detalheDaPlanilha(pos) {
@@ -3370,7 +3504,7 @@ async function abrirComparativo() {
     await carregarOrcCompleto(); // sempre lê o Orçamento atualizado
     const hoje = serialHoje();
     if (!CMP.mes) CMP.mes = OB.meses.some(m => m.serial === hoje) ? hoje : OB.meses[OB.meses.length - 1].serial;
-    desenharComparativo();
+    await desenharComparativo();
   } catch (e) { erroNoCard(alvo, e); }
 }
 
@@ -3399,7 +3533,8 @@ function dadosComparativo(m) {
   return Object.values(cats).filter(c => Math.abs(c.orc) >= 0.005 || Math.abs(c.real) >= 0.005);
 }
 
-function desenharComparativo() {
+async function desenharComparativo() {
+  if (CMP.mes === serialHoje()) { try { await carregarCurva(); } catch {} }
   const chips = $("compMeses"); chips.innerHTML = "";
   const hoje = serialHoje(), fech = OB.fech && typeof OB.fech[1] === "number" ? Math.round(OB.fech[1]) : null;
   OB.meses.filter(x => x.serial <= addMes(hoje, 2)).forEach(x => {
@@ -3413,14 +3548,17 @@ function desenharComparativo() {
   const h = new Date(), diasMes = new Date(h.getFullYear(), h.getMonth() + 1, 0).getDate(), fr = corrente ? h.getDate() / diasMes : (futuro ? 0 : 1);
   const lista = dadosComparativo(m);
   const tot = lista.reduce((a, c) => ({ orc: a.orc + c.orc, real: a.real + c.real }), { orc: 0, real: 0 });
-  const status = (orc, real) => {
+  // ritmo pelo histórico: quanto do orçado de cada categoria normalmente já saiu até hoje
+  const frCat = c => corrente ? fracEsperada(c.nome, c.grupo === "Recorrentes no cartão") : fr;
+  const espTot = lista.reduce((a, c) => a + c.orc * frCat(c), 0);
+  const status = (orc, real, f = fr) => {
     if (real > orc + 0.005) return ["est", "Estourou"];
     if (fechado || !corrente) return orc > 0 && real / orc >= 0.9 ? ["at", "No limite"] : ["ok", fechado ? "Dentro" : "OK"];
-    if (orc > 0 && real / orc > fr + 0.1) return ["at", "Acima do ritmo"];
+    if (orc > 0 && real > orc * f * 1.1 + 1) return ["at", "Acima do ritmo"];
     return ["ok", "No ritmo"];
   };
   const r = document.createElement("div"); r.className = "card";
-  const [sc, st] = status(tot.orc, tot.real), pct = tot.orc ? tot.real / tot.orc : 0;
+  const [sc, st] = status(tot.orc, tot.real, tot.orc ? espTot / tot.orc : fr), pct = tot.orc ? tot.real / tot.orc : 0;
   r.innerHTML = `<h2 style="display:flex;justify-content:space-between;align-items:center">${serialParaMes(m)} · ${CMP.pessoa}
       <span class="stat ${fechado ? "fec" : sc}">${fechado ? "🔒 Mês fechado" : corrente ? `Dia ${h.getDate()} de ${diasMes}` : futuro ? "Ainda não começou" : "Aberto"}</span></h2>
     <div class="grade">
@@ -3428,7 +3566,7 @@ function desenharComparativo() {
       <div class="kpi"><div class="r">Orçado</div><div class="n">${brl(tot.orc)}</div></div>
       <div class="kpi"><div class="r">Realizado</div><div class="n ${tot.real > tot.orc ? "neg" : ""}">${brl(tot.real)} <small style="font-weight:400">(${Math.round(pct * 100)}%)</small></div></div>
     </div>
-    ${corrente ? `<small>Passou ${Math.round(fr * 100)}% do mês. A marca preta em cada barra mostra até onde o gasto deveria ir hoje para fechar no orçado.</small>` : ""}
+    ${corrente ? `<small>Pelo seu histórico, até hoje o normal seria ter usado ${brl(espTot)} (${tot.orc ? Math.round(espTot / tot.orc * 100) : 0}% do orçado). A marca preta em cada barra mostra o ritmo normal daquela categoria até hoje.</small>` : ""}
     <small style="display:block;margin-top:4px">Compras pela data em que foram feitas (as do cartão contam no mês da compra, não da fatura). Despesas fixas entram pelo valor do Orçamento e não aparecem aqui.</small>`;
   alvo.appendChild(r);
   ["Variáveis", "Recorrentes no cartão"].forEach(g => {
@@ -3438,10 +3576,10 @@ function desenharComparativo() {
     const tg = cs.reduce((a, c) => ({ orc: a.orc + c.orc, real: a.real + c.real }), { orc: 0, real: 0 });
     card.innerHTML = `<div style="display:flex;justify-content:space-between"><h2>${g}</h2><b>${brl0(tg.real)} / ${brl0(tg.orc)}</b></div>`;
     cs.forEach(c => {
-      const [cl, tx] = status(c.orc, c.real), p = c.orc > 0 ? c.real / c.orc : (c.real > 0 ? 9 : 0);
+      const fc = frCat(c), [cl, tx] = status(c.orc, c.real, fc), p = c.orc > 0 ? c.real / c.orc : (c.real > 0 ? 9 : 0);
       const el = document.createElement("div"); el.className = "cmpLinha";
       el.innerHTML = `<div class="cmpTopo"><span class="n"></span><span class="v"></span></div>
-        <div class="barra"><i class="${cl === "ok" ? "" : cl}" style="width:${Math.min(100, p * 100)}%"></i>${corrente && c.orc > 0 ? `<b style="left:${Math.min(99, fr * 100)}%"></b>` : ""}</div>
+        <div class="barra"><i class="${cl === "ok" ? "" : cl}" style="width:${Math.min(100, p * 100)}%"></i>${corrente && c.orc > 0 ? `<b style="left:${Math.min(99, fc * 100)}%"></b>` : ""}</div>
         <div class="cmpSub"><span><span class="stat ${cl}">${tx}</span> ${Math.round(p * 100)}% · ${c.itens.length} lançamento${c.itens.length === 1 ? "" : "s"}</span><span></span></div>
         <div class="cmpItens" style="display:none"></div>`;
       el.querySelector(".n").textContent = c.nome;
@@ -4219,6 +4357,63 @@ $("btnNtColar").onclick = async () => {
 
 
 $("fabLancar").onclick = () => abrirAba("vLancar");
+
+// ---------- Ritmo esperado do mês pelo histórico (não linear) ----------
+// Para cada um dos últimos 6 meses: % do gasto variável do mês que já tinha saído até cada ponto do mês.
+// A média desses meses dá a "curva" de gasto; por categoria quando há histórico suficiente.
+const CURVA = { pronta: null, geral: null, cat: {}, meses: 0 };
+const PONTOS = 30; // o mês dividido em 30 pedaços (meses de 28 a 31 dias)
+async function carregarCurva() {
+  if (CURVA.pronta) return CURVA.pronta;
+  CURVA.pronta = (async () => {
+    const varCats = new Set(LISTAS.categorias.filter(c => c[1] === "Variável" && c[2] === "Despesa").map(c => normal(c[0])));
+    const reg = []; // { mes, pos (1..30), cat, val }
+    const addData = (serial, cat, val) => {
+      if (typeof serial !== "number" || !(val > 0) || !varCats.has(normal(cat))) return;
+      const d = new Date(Date.UTC(1899, 11, 30) + Math.round(serial) * 86400000);
+      const dias = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
+      reg.push({ mes: Math.round((Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) - Date.UTC(1899, 11, 30)) / 86400000),
+        pos: Math.max(1, Math.min(PONTOS, Math.ceil(d.getUTCDate() / dias * PONTOS))), cat: normal(cat), val });
+    };
+    try {
+      const r = await graph(`${baseWorkbook()}/tables/tblLanc/range?$select=values`);
+      const [cab, ...ls] = r.values, ix = rx => cab.findIndex(c => rx.test(String(c).trim()));
+      const iD = ix(/^data( da compra)?$/i), iC = ix(/^categoria/i), iV = ix(/^valor/i), iT = ix(/^tipo$/i);
+      if (iD >= 0) ls.forEach(l => { if (iT < 0 || String(l[iT]).trim() === "Despesa") addData(l[iD], l[iC], Number(l[iV]) || 0); });
+    } catch {}
+    try {
+      const cols = await lerColunas(), k = idxCols(cols), iO = cols.findIndex(c => /o que comprei/i.test(c));
+      if (!linhasTabela) linhasTabela = (await graph(urlTabela() + "/rows?$select=index,values")).value.map(r => ({ index: r.index, v: r.values[0] }));
+      linhasTabela.forEach(({ v }) => { if (!(iO >= 0 && String(v[iO]).startsWith(MARCA_REC))) addData(v[k.D], v[k.C], Number(v[k.V]) || 0); });
+    } catch {}
+    const hoje = serialHoje(), ult = [1, 2, 3, 4, 5, 6].map(n => addMes(hoje, -n));
+    const curvaDe = filtro => {
+      const porMes = ult.map(m => {
+        const rs = reg.filter(x => x.mes === m && filtro(x)), tot = rs.reduce((a, x) => a + x.val, 0);
+        if (!(tot > 0)) return null;
+        const acc = []; let s = 0;
+        for (let p = 1; p <= PONTOS; p++) { s += rs.filter(x => x.pos === p).reduce((a, x) => a + x.val, 0); acc.push(s / tot); }
+        return acc;
+      }).filter(Boolean);
+      if (!porMes.length) return null;
+      return { n: porMes.length, c: Array.from({ length: PONTOS }, (_, i) => porMes.reduce((a, m) => a + m[i], 0) / porMes.length) };
+    };
+    const g = curvaDe(() => true);
+    CURVA.geral = g && g.n >= 2 ? g.c : null; CURVA.meses = g ? g.n : 0;
+    [...varCats].forEach(cat => { const c = curvaDe(x => x.cat === cat); if (c && c.n >= 3) CURVA.cat[cat] = c.c; });
+    return CURVA;
+  })();
+  return CURVA.pronta;
+}
+// fração do orçado que normalmente já foi gasta até hoje (1 = mês inteiro)
+function fracEsperada(cat, recorrente) {
+  if (recorrente) return 1; // recorrentes do cartão entram no começo do mês
+  const h = new Date(), dias = new Date(h.getFullYear(), h.getMonth() + 1, 0).getDate();
+  const pos = Math.max(1, Math.min(PONTOS, Math.ceil(h.getDate() / dias * PONTOS)));
+  const c = CURVA.cat[normal(cat)] || CURVA.geral;
+  return c ? c[pos - 1] : h.getDate() / dias;
+}
+
 // ---------- Velocímetro: quanto do orçamento do mês já foi usado ----------
 let velocToken = 0;
 async function desenharVelocimetro(box, mesTxt, pessoa) {
@@ -4233,8 +4428,12 @@ async function desenharVelocimetro(box, mesTxt, pessoa) {
     const orc = lista.reduce((a, c) => a + c.orc, 0), real = lista.reduce((a, c) => a + c.real, 0);
     const pct = orc > 0 ? real / orc : 0, hoje = serialHoje();
     const h = new Date(), dias = new Date(h.getFullYear(), h.getMonth() + 1, 0).getDate();
-    const ritmo = m === hoje ? h.getDate() / dias : (m < hoje ? 1 : 0);
-    const cor = pct > 1 ? "var(--erro)" : (m === hoje ? pct > ritmo + 0.1 : pct >= 0.9) ? "#e0a100" : "var(--ok)";
+    if (m === hoje) await carregarCurva();
+    if (meu !== velocToken || !box.isConnected) return;
+    // quanto normalmente já teria saído até hoje, categoria por categoria
+    const esperado = m === hoje ? lista.reduce((a, c) => a + c.orc * fracEsperada(c.nome, c.grupo === "Recorrentes no cartão"), 0) : (m < hoje ? orc : 0);
+    const ritmo = orc > 0 ? esperado / orc : 0;
+    const cor = pct > 1 ? "var(--erro)" : (m === hoje ? real > esperado * 1.1 : pct >= 0.9) ? "#e0a100" : "var(--ok)";
     // semicírculo: 180° = 100% do orçado (acima de 100% a barra fica cheia e vermelha)
     const R = 80, cx = 100, cy = 95, ang = f => Math.PI * (1 - Math.min(1, Math.max(0, f)));
     const pto = f => [cx + R * Math.cos(ang(f)), cy - R * Math.sin(ang(f))];
@@ -4255,7 +4454,8 @@ async function desenharVelocimetro(box, mesTxt, pessoa) {
         <div class="kpi"><div class="r">Usado</div><div class="n ${real > orc ? "neg" : ""}">${brl0(real)}</div></div>
         <div class="kpi"><div class="r">Orçado</div><div class="n">${brl0(orc)}</div></div>
       </div>
-      <small style="display:block;margin-top:6px">${resta >= 0 ? `Ainda pode gastar <b>${brl(resta)}</b>` : `Passou <b style="color:var(--erro)">${brl(-resta)}</b> do orçado`} nas despesas variáveis e recorrentes do cartão.${m === hoje ? " A marca preta mostra até onde o gasto deveria ir hoje." : ""} Toque para ver por categoria.</small>`;
+      ${m === hoje ? `<div class="nota" style="background:#eef3f8;color:#334;margin-top:8px">Pelo seu histórico${CURVA.meses ? ` (${CURVA.meses} meses)` : ""}, até hoje o normal seria ter usado <b>${brl0(esperado)}</b> (${Math.round(ritmo * 100)}%). ${real > esperado * 1.1 ? `Você está <b style="color:var(--erro)">${brl0(real - esperado)} acima</b> do ritmo.` : real < esperado * 0.9 ? `Você está <b style="color:var(--ok)">${brl0(esperado - real)} abaixo</b> do ritmo.` : "Você está <b>no ritmo</b>."}${CURVA.geral ? "" : " (Pouco histórico com data: usando os dias do mês.)"}</div>` : ""}
+      <small style="display:block;margin-top:6px">${resta >= 0 ? `Ainda pode gastar <b>${brl(resta)}</b>` : `Passou <b style="color:var(--erro)">${brl(-resta)}</b> do orçado`} nas despesas variáveis e recorrentes do cartão.${m === hoje ? " A marca preta mostra o ritmo normal até hoje." : ""} Toque para ver por categoria.</small>`;
     box.style.cursor = "pointer";
     box.onclick = () => { CMP.mes = m; CMP.pessoa = pessoa; document.querySelectorAll('input[name="cmpP"]').forEach(r => r.checked = r.value === pessoa); abrirAba("vComp"); };
   } catch (e) { if (box.isConnected) box.innerHTML = `<small>Não consegui calcular o orçamento: ${String(e.message).replace(/</g, "&lt;")}</small>`; }
