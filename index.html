@@ -242,6 +242,36 @@
   }
   details summary { cursor:pointer; font-weight:600; }
   small { color:#666; }
+  /* ===== visão de computador (tela larga) ===== */
+  @media (min-width:1024px) {
+    :root { --lat:260px; }
+    header { padding:12px 28px; }
+    header h1, #btnMenu { font-size:1.2rem; }
+    #btnMenu { pointer-events:none; } #btnMenu .seta { display:none; }
+    #menu { display:block; position:fixed; left:0; right:auto; top:var(--topo,60px); bottom:0; width:var(--lat); max-width:none;
+      border-radius:0; box-shadow:none; border-right:1px solid #e3e7ec; overflow-y:auto; z-index:4; padding:12px 10px; }
+    #menu button { padding:11px 12px; font-size:.93rem; }
+    #menu button:hover:not(.ativa) { background:#f3f6f9; }
+    #menuFundo, #menuFundo.aberto { display:none; }
+    #fabLancar { display:none !important; }
+    main { max-width:none; margin:0 0 0 var(--lat); padding:24px 32px 48px; }
+    main > * { max-width:1240px; margin-left:auto; margin-right:auto; }
+    .item.clic:hover, .oitem:hover, .itemCat:hover, .cartao:hover, .cmpLinha:hover, .tbl tr.click:hover { background:#f6f8fb; }
+    button:not(.chip):not(.catFiltro):hover { filter:brightness(.96); }
+    /* Lançar: formulário à esquerda, últimos lançamentos à direita */
+    #vLancar.ativa { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); grid-template-areas:"nov nov" "sms ult" "form ult"; gap:0 24px; align-items:start; }
+    #vLancar #novidades { grid-area:nov; }
+    #vLancar .cSms { grid-area:sms; }
+    #vLancar #form { grid-area:form; }
+    #vLancar .cUlt { grid-area:ult; position:sticky; top:calc(var(--topo,60px) + 20px); max-height:calc(100vh - var(--topo,60px) - 44px); overflow-y:auto; }
+    /* demais telas: cartões lado a lado */
+    .gradeDesk { display:grid; grid-template-columns:repeat(auto-fit, minmax(440px, 1fr)); gap:0 20px; align-items:start; }
+    .gradeDesk > .voltar, .gradeDesk > .carregando, .gradeDesk > .filtroAtivo, .gradeDesk > .largo, .gradeDesk > :only-child { grid-column:1 / -1; }
+    /* janelas no centro */
+    #modal, #modalDet, #modalOrc { align-items:center; }
+    #modal .caixa, #modalDet .caixa, #modalOrc .caixa { max-width:680px; border-radius:16px; padding:24px; }
+    .graf { height:160px; }
+  }
 </style>
 </head>
 <body>
@@ -255,7 +285,7 @@
 
   <section class="vista ativa" id="vLancar">
   <div class="card novidades" id="novidades" style="display:none"></div>
-  <div class="card">
+  <div class="card cSms">
     <label for="sms" style="margin-top:0">Colar SMS do banco (opcional)</label>
     <textarea id="sms" placeholder="Compra aprovada no AZUL INFINITE - LOJA valor R$ 50,00 e 27/11/2026 as 14h30"></textarea>
     <button class="sec" id="btnLerSms" type="button">Preencher a partir do SMS</button>
@@ -323,7 +353,7 @@
     <div id="fonteListas"></div>
   </form>
 
-  <div class="card">
+  <div class="card cUlt">
     <div style="display:flex;justify-content:space-between;align-items:center">
       <h2>Últimos lançamentos</h2>
       <button class="sec" style="width:auto;margin:0;padding:6px 12px" id="btnAtualizar" type="button">Atualizar</button>
@@ -339,7 +369,7 @@
       <div class="seg" id="prevPessoa"></div>
       <div class="chips" id="prevMeses" style="margin-top:12px"></div>
     </div>
-    <div id="prevConteudo"><div class="card carregando">Entre na conta para ver a previsão.</div></div>
+    <div class="gradeDesk" id="prevConteudo"><div class="card carregando">Entre na conta para ver a previsão.</div></div>
   </section>
 
   <section class="vista" id="vAluRec">
@@ -348,7 +378,7 @@
       <div class="chips" id="arMeses"></div>
       <div class="info-auto" style="display:block" id="arConta"></div>
     </div>
-    <div id="arConteudo"><div class="card carregando">Entre na conta para ver.</div></div>
+    <div class="gradeDesk" id="arConteudo"><div class="card carregando">Entre na conta para ver.</div></div>
   </section>
 
   <section class="vista" id="vAluDesp">
@@ -357,7 +387,7 @@
       <div class="chips" id="adMeses"></div>
       <div class="info-auto" style="display:block" id="adConta"></div>
     </div>
-    <div id="adConteudo"><div class="card carregando">Entre na conta para ver.</div></div>
+    <div class="gradeDesk" id="adConteudo"><div class="card carregando">Entre na conta para ver.</div></div>
   </section>
 
   <section class="vista" id="vPerg">
@@ -371,7 +401,7 @@
       <select id="pgPes"></select>
       <button type="button" id="btnPg">Responder</button>
     </div>
-    <div id="pgResp"></div>
+    <div class="gradeDesk" id="pgResp"></div>
   </section>
 
   <section class="vista" id="vNotas">
@@ -385,18 +415,18 @@
       <textarea id="ntTexto" style="min-height:120px;font-size:14px;margin-top:8px" placeholder="Cole aqui o texto da nota fiscal (NFC-e)"></textarea>
       <button type="button" id="btnNtLer">Ler nota</button>
     </div>
-    <div id="ntPrevia"></div>
+    <div class="gradeDesk" id="ntPrevia"></div>
     <div class="card">
       <div class="chips" id="ntMeses"></div>
     </div>
-    <div id="ntConteudo"><div class="card carregando">Entre na conta para ver.</div></div>
+    <div class="gradeDesk" id="ntConteudo"><div class="card carregando">Entre na conta para ver.</div></div>
   </section>
 
   <section class="vista" id="vInv">
     <div class="card">
       <div class="chips" id="invMeses"></div>
     </div>
-    <div id="invConteudo"><div class="card carregando">Entre na conta para ver.</div></div>
+    <div class="gradeDesk" id="invConteudo"><div class="card carregando">Entre na conta para ver.</div></div>
   </section>
 
   <section class="vista" id="vComp">
@@ -404,7 +434,7 @@
       <div class="seg" id="compPessoa"></div>
       <div class="chips" id="compMeses" style="margin-top:12px"></div>
     </div>
-    <div id="compConteudo"><div class="card carregando">Entre na conta para ver.</div></div>
+    <div class="gradeDesk" id="compConteudo"><div class="card carregando">Entre na conta para ver.</div></div>
   </section>
 
   <section class="vista" id="vOrc">
@@ -414,7 +444,7 @@
       <small>Meses anteriores não são alterados.</small>
       <div class="info-auto" style="display:block;margin-top:10px" id="orcFech"></div>
     </div>
-    <div id="orcConteudo"><div class="card carregando">Entre na conta para ver.</div></div>
+    <div class="gradeDesk" id="orcConteudo"><div class="card carregando">Entre na conta para ver.</div></div>
   </section>
 
   <section class="vista" id="vImp">
@@ -424,7 +454,7 @@
       <small>Uma linha por lançamento: data | descrição | valor | categoria | cartão ou conta | pessoa | parcelas | o que comprei. É o formato da lista que o Claude te manda.</small>
       <button type="button" id="btnImpConferir">Conferir lista</button>
     </div>
-    <div id="impResultado"></div>
+    <div class="gradeDesk" id="impResultado"></div>
   </section>
 
   <section class="vista" id="vFat">
@@ -433,7 +463,7 @@
       <select id="fatMes"></select>
       <small>Compras no cartão entram na fatura do mês seguinte; PIX/débito no próprio mês.</small>
     </div>
-    <div id="fatConteudo"><div class="card carregando">Entre na conta para ver as faturas.</div></div>
+    <div class="gradeDesk" id="fatConteudo"><div class="card carregando">Entre na conta para ver as faturas.</div></div>
   </section>
 
   <details class="card" id="cfgBox">
@@ -468,7 +498,7 @@
   <button type="button" data-v="vOrc"><span>🗂️</span>Orçamento</button>
   <button type="button" data-v="vImp"><span>📥</span>Importar lançamentos</button>
   <button type="button" data-v="cfg"><span>⚙️</span>Configurações</button>
-  <div id="versaoApp" style="font-size:.7rem;color:#999;text-align:center;padding:6px 0 2px">Versão 13/12 · 00h40</div>
+  <div id="versaoApp" style="font-size:.7rem;color:#999;text-align:center;padding:6px 0 2px">Versão 24/12 · 15h40</div>
 </nav>
 
 <div id="modalDet" role="dialog" aria-modal="true">
@@ -1406,6 +1436,9 @@ document.querySelectorAll("#menu button").forEach(b => b.onclick = () => {
     setTimeout(() => c.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
   } else abrirAba(b.dataset.v);
 });
+// altura do topo (para a barra lateral na visão de computador)
+function ajustarTopo() { document.documentElement.style.setProperty("--topo", $("topo").offsetHeight + "px"); }
+window.addEventListener("resize", ajustarTopo); ajustarTopo();
 function abrirAba(id) {
   document.querySelectorAll(".vista").forEach(v => v.classList.toggle("ativa", v.id === id));
   document.querySelectorAll("#menu button").forEach(b => b.classList.toggle("ativa", b.dataset.v === id));
