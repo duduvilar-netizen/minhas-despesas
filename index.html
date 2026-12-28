@@ -498,7 +498,7 @@
   <button type="button" data-v="vOrc"><span>🗂️</span>Orçamento</button>
   <button type="button" data-v="vImp"><span>📥</span>Importar lançamentos</button>
   <button type="button" data-v="cfg"><span>⚙️</span>Configurações</button>
-  <div id="versaoApp" style="font-size:.7rem;color:#999;text-align:center;padding:6px 0 2px">Versão 24/12 · 15h40</div>
+  <div id="versaoApp" style="font-size:.7rem;color:#999;text-align:center;padding:6px 0 2px">Versão 27/12 · 21h40</div>
 </nav>
 
 <div id="modalDet" role="dialog" aria-modal="true">
@@ -1208,7 +1208,7 @@ function fmtCelula(nome, v) {
   if (typeof v === "number" && /valor/.test(n)) return brl(v);
   return String(v);
 }
-function abrirDetalhe({ titulo, valor, receita, tags, campos, podeExcluir }) {
+function abrirDetalhe({ titulo, valor, receita, tags, campos, podeExcluir, editar }) {
   const c = $("detConteudo"); c.innerHTML = "";
   const h = document.createElement("h3"); h.textContent = titulo; c.appendChild(h);
   const val = document.createElement("div"); val.className = "det-valor" + (receita ? " rec" : "");
@@ -1223,15 +1223,16 @@ function abrirDetalhe({ titulo, valor, receita, tags, campos, podeExcluir }) {
   });
   c.appendChild(ls);
   $("btnDetExcluir").style.display = podeExcluir ? "" : "none";
-  $("btnDetEditar").style.display = podeExcluir ? "" : "none";
+  detEditar = editar || null;
+  $("btnDetEditar").style.display = podeExcluir || detEditar ? "" : "none";
   $("modalDet").classList.add("aberto");
 }
-function fecharDetalhe() { $("modalDet").classList.remove("aberto"); detAtual = null; }
-let detAtual = null;
+function fecharDetalhe() { $("modalDet").classList.remove("aberto"); detAtual = null; detEditar = null; }
+let detAtual = null, detEditar = null;
 $("btnDetFechar").onclick = fecharDetalhe;
 $("modalDet").onclick = e => { if (e.target.id === "modalDet") fecharDetalhe(); };
 $("btnDetExcluir").onclick = () => { const pos = detAtual; fecharDetalhe(); if (pos !== null) pedirExclusao(pos); };
-$("btnDetEditar").onclick = () => { const pos = detAtual; fecharDetalhe(); if (pos !== null) editarLancamento(ultimos[pos]); };
+$("btnDetEditar").onclick = () => { const pos = detAtual, f = detEditar; fecharDetalhe(); if (f) f(); else if (pos !== null) editarLancamento(ultimos[pos]); };
 
 // lançamento da aba Lançar (todas as colunas da tblEntrada)
 async function detalheDaPlanilha(pos) {
@@ -2232,12 +2233,12 @@ async function buscarOrigem(l) {
     const cols = await lerColunas(), k = idxCols(cols);
     const iO = cols.findIndex(c => /o que comprei/i.test(c)), iG = cols.findIndex(c => /descri[cç][aã]o geral/i.test(c));
     const iParc = cols.findIndex(c => /valor da parcela/i.test(c));
-    const cands = linhasTabela.map(r => r.v).filter(v => semParcela(v[k.De]) === desc && String(v[k.Co]).trim() === l.conta);
+    const cands = linhasTabela.filter(r => semParcela(r.v[k.De]) === desc && String(r.v[k.Co]).trim() === l.conta);
     const pontua = v => (Math.abs(Number(v[k.V]) - l.val) < 0.011 || (iParc >= 0 && Math.abs(Number(v[iParc]) - l.val) < 0.011) ? 2 : 0)
       + (typeof v[k.D] === "number" && typeof l.comp === "number" && mesDe(v[k.D]) === mesDe(l.comp) ? 1 : 0)
       + (String(v[k.P]).trim() === l.pessoa ? 1 : 0);
-    const v = cands.sort((a, b) => pontua(b) - pontua(a))[0];
-    if (v) return { oque: iO >= 0 ? v[iO] : "", geral: iG >= 0 ? v[iG] : "", dataCompra: typeof v[k.D] === "number" ? serialParaTexto(v[k.D]) : "" };
+    const lin = cands.sort((a, b) => pontua(b.v) - pontua(a.v))[0], v = lin && lin.v;
+    if (v) return { oque: iO >= 0 ? v[iO] : "", geral: iG >= 0 ? v[iG] : "", dataCompra: typeof v[k.D] === "number" ? serialParaTexto(v[k.D]) : "", linha: lin };
     return null;
   }
   // histórico (tblLanc, aba Lançamentos)
@@ -2284,7 +2285,8 @@ async function detalheDaFatura(x) {
       ["Categoria", l.cat], ["Grupo", l.grupo], ["Natureza", l.natureza], ["Tipo", l.tipo],
       ["Valor nesta fatura", brl(x.val)], ["De onde veio", l.origem]
     ],
-    podeExcluir: false
+    podeExcluir: false,
+    editar: extra && extra.linha && !String(extra.oque || "").startsWith(MARCA_REC) ? () => editarLancamento(extra.linha) : null
   });
   montar(undefined);
   let extra = null;
@@ -2382,7 +2384,8 @@ async function detalheDeLinha(r) {
     titulo: v[k.De] || "(sem descrição)", valor: Number(v[k.V]) || 0, receita: v[k.T] === "Receita",
     tags: [v[k.T], v[k.C], n > 1 ? `${n}x` : ""],
     campos: cols.map((c, i) => [c, fmtCelula(c, v[i])]).filter(([c]) => !/^descrição$|^descricao$/i.test(c)),
-    podeExcluir: false
+    podeExcluir: false,
+    editar: () => editarLancamento(r)
   });
 }
 
