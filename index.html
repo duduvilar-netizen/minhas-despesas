@@ -224,6 +224,9 @@
   .resLin .v, .resAbre > summary .v { white-space:nowrap; font-variant-numeric:tabular-nums; font-weight:600; }
   .resLin.tit { border-top:1px solid #e3e7ec; margin-top:4px; padding-top:11px; font-size:.97rem; font-weight:700; } .resLin.tit .v { font-weight:700; }
   .resultado h2 + .resLin.tit { border-top:0; }
+  .resAbre.tit { border-top:1px solid #e3e7ec; margin-top:4px; padding-top:4px; } .resAbre.tit > summary { font-size:.97rem; font-weight:700; } .resAbre.tit > summary .v { font-weight:700; }
+  .resAbre.rec > summary .v { color:var(--ok); } .resAbre.rec > summary .v.neg { color:var(--erro); }
+  .recCat { display:flex; justify-content:space-between; gap:8px; padding:8px 0 3px; font-size:.84rem; font-weight:600; } .recCat b { white-space:nowrap; }
   .resLin.rec .v { color:var(--ok); } .resLin.desp .v { color:var(--erro); }
   .resLin.sub1, .resAbre.sub1 { padding-left:12px; } .resAbre.sub2 { padding-left:26px; } .resAbre.sub2 > summary { font-size:.83rem; color:#555; padding:5px 0; }
   .resAbre > summary { cursor:pointer; font-weight:400; } .resAbre > summary::-webkit-details-marker { display:none; }
@@ -510,7 +513,7 @@
   <button type="button" data-v="vOrc"><span>🗂️</span>Orçamento</button>
   <button type="button" data-v="vImp"><span>📥</span>Importar lançamentos</button>
   <button type="button" data-v="cfg"><span>⚙️</span>Configurações</button>
-  <div id="versaoApp" style="font-size:.7rem;color:#999;text-align:center;padding:6px 0 2px">Versão 31/12 · 14h00</div>
+  <div id="versaoApp" style="font-size:.7rem;color:#999;text-align:center;padding:6px 0 2px">Versão 31/12 · 14h10</div>
 </nav>
 
 <div id="modalDet" role="dialog" aria-modal="true">
@@ -1624,6 +1627,11 @@ function resultadoDoMes(linhas, im) {
     invest: T(/^INVESTIMENTO/i), ajustes: T(/^Ajustes/i), saldoMes: T(/^SALDO DO M/i), saldoFinal: T(/^SALDO FINAL/i)
   };
   r.receitas = r.recProprias + r.repRecebido;
+  // categorias de receita: linhas entre RECEITAS e o próximo grupo
+  const iR = topo.findIndex(l => /^RECEITAS/i.test(l.rot)); r.recCats = [];
+  for (let i = iR + 1; iR >= 0 && i < topo.length && !/repasses entre contas|^DESPESAS/i.test(topo[i].rot); i++)
+    if (Math.abs(v(topo[i])) >= 0.005) r.recCats.push({ nome: topo[i].rot, val: v(topo[i]) });
+  r.recCats.sort((a, b) => b.val - a.val);
   r.despesas = T(/^DESPESAS FIXAS/i) + T(/^DESPESAS VARI/i) + r.repEnviado;
   r.outras = c2(r.despesas - r.totCartoes - r.boletos - r.pix - r.repEnviado - r.aGastar);
   return r;
@@ -1648,11 +1656,11 @@ function cardResultado(r, mesTxt, pessoa) {
     card.appendChild(d);
   };
   linha("Sobras do mês anterior", r.sobras, "tit");
-  linha("Receitas do mês", r.receitas, "tit rec");
-  if (r.repRecebido >= 0.005) {
-    linha("Receitas", r.recProprias, "sub1");
-    linha(`Repasse recebido de ${outra}`, r.repRecebido, "sub1");
-  }
+  const dr = document.createElement("details"); dr.className = "resAbre tit rec";
+  dr.innerHTML = '<summary><span class="l">Receitas do mês</span><b class="v"></b></summary><div class="catCorpo"></div>';
+  dr.querySelector(".v").textContent = brl0(r.receitas); if (r.receitas <= -0.005) dr.querySelector(".v").classList.add("neg");
+  dr.addEventListener("toggle", () => { if (dr.open && !dr.dataset.ok) { dr.dataset.ok = 1; detalheReceitas(dr.querySelector(".catCorpo"), r, mesTxt, pessoa, outra); } });
+  card.appendChild(dr);
   linha("Despesas do mês", r.despesas, "tit desp");
   linha("Cartões", r.totCartoes, "sub1", "faturas do mês");
   r.cartoes.forEach(c => abre(c.nome, c.val, "cartao", c.nome, "sub2"));
@@ -1666,6 +1674,46 @@ function cardResultado(r, mesTxt, pessoa) {
   linha("Saldo final do mês", r.saldoMes, "tit saldo", "sem as sobras do mês anterior");
   linha("Saldo final", r.saldoFinal, "final", "com as sobras do mês anterior");
   return card;
+}
+// receitas do mês por categoria, com os lançamentos e o que ainda é previsto
+async function detalheReceitas(box, r, mesTxt, pessoa, outra) {
+  const aviso1 = t => { box.innerHTML = '<div class="itemCat" style="cursor:default"></div>'; box.firstChild.textContent = t; };
+  aviso1("Carregando…");
+  try {
+    const serial = mesTxtParaSerial(mesTxt);
+    const lanc = (await receitasPergunta()).filter(x => x.mes === serial && x.pessoa === pessoa);
+    if (!OB.v) { try { await carregarOrcCompleto(); } catch {} }
+    const m = OB.meses.find(x => x.serial === serial);
+    box.innerHTML = "";
+    const grupo = (nome, val) => {
+      const d = document.createElement("div"); d.className = "recCat"; d.innerHTML = "<span></span><b></b>";
+      d.firstChild.textContent = nome; d.lastChild.textContent = brl0(val); box.appendChild(d);
+    };
+    const add = (desc, sub, val, abrir) => {
+      const it = document.createElement("div"); it.className = "itemCat" + (abrir ? "" : " prev"); if (!abrir) it.style.cursor = "default";
+      it.innerHTML = '<span><span class="d"></span><small></small></span><b></b>';
+      it.querySelector(".d").textContent = desc; it.querySelector("small").textContent = sub; it.querySelector("b").textContent = brl(val);
+      if (abrir) it.onclick = abrir;
+      box.appendChild(it);
+    };
+    r.recCats.forEach(c => {
+      grupo(c.nome, c.val);
+      const xs = lanc.filter(x => normal(x.cat) === normal(c.nome)).sort((a, b) => b.val - a.val);
+      xs.forEach(x => add(x.desc || c.nome, [x.dia ? serialParaTexto(x.dia) : "", x.conta].filter(Boolean).join(" · "), x.val, x.linha ? () => detalheDeLinha(x.linha)
+        : () => { detAtual = null; abrirDetalhe({ titulo: x.desc || c.nome, valor: x.val, receita: true, tags: ["Receita", x.cat],
+            campos: [["Mês", mesTxt], ["Pessoa", x.pessoa], ["Conta", x.conta]], podeExcluir: false }); }));
+      const falta = Math.round((c.val - xs.reduce((a, x) => a + x.val, 0)) * 100) / 100;
+      if (Math.abs(falta) < 0.01) return;
+      const prevs = m ? OB.linhas.filter(L => L.tipo0 === "Receita" && L.pessoa === pessoa && normal(L.cat) === normal(c.nome))
+        .map(L => ({ desc: L.linha, val: Number(OB.v[L.row][m.col]) || 0 })).filter(x => Math.abs(x.val) >= 0.005) : [];
+      if (prevs.length && Math.abs(prevs.reduce((a, x) => a + x.val, 0) - falta) <= 0.05) prevs.forEach(x => add(x.desc, "valor do Orçamento", x.val));
+      else add(falta > 0 ? "Valor do Orçamento" : "Ajuste da planilha", falta > 0 ? "sem lançamento" : "diferença para os lançamentos", falta);
+    });
+    const resto = Math.round((r.recProprias - r.recCats.reduce((a, c) => a + c.val, 0)) * 100) / 100;
+    if (Math.abs(resto) >= 0.01) grupo("Outras receitas (sem categoria)", resto);
+    if (r.repRecebido >= 0.005) grupo(`Repasse recebido de ${outra}`, r.repRecebido);
+    if (!box.children.length) aviso1("Nenhuma receita neste mês.");
+  } catch (e) { aviso1("Não consegui abrir: " + e.message); }
 }
 // lançamentos de um cartão, das contas fixas (boleto/Pix) ou dos Pix avulsos do mês
 async function detalheForma(box, tipo, nome, total, mesTxt, pessoa) {
@@ -4064,12 +4112,13 @@ async function receitasPergunta() {
   } catch {}
   const cols = await lerColunas(), k = idxCols(cols), iResp = cols.findIndex(c => /respons/i.test(c));
   if (!linhasTabela) linhasTabela = (await graph(urlTabela() + "/rows?$select=index,values")).value.map(r => ({ index: r.index, v: r.values[0] }));
-  linhasTabela.forEach(({ v }) => {
+  linhasTabela.forEach(lin => {
+    const v = lin.v;
     if (typeof v[k.D] !== "number" || !LISTAS.categorias.some(c => c[0] === v[k.C] && c[2] === "Receita")) return;
     const d = new Date(Date.UTC(1899, 11, 30) + v[k.D] * 86400000);
     const resp = iResp >= 0 ? String(v[iResp] || "").trim() : "", ct = LISTAS.contas.find(c => normal(c[0]) === normal(v[k.Co]));
     out.push({ mes: Math.round((Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) - Date.UTC(1899, 11, 30)) / 86400000),
-      pessoa: cfg.pessoas.includes(resp) ? resp : (ct && cfg.pessoas.includes(ct[2]) ? ct[2] : String(v[k.P]).trim()), cat: String(v[k.C]), val: Number(v[k.V]) || 0, desc: String(v[k.De] ?? ""), conta: String(v[k.Co] ?? "") });
+      pessoa: cfg.pessoas.includes(resp) ? resp : (ct && cfg.pessoas.includes(ct[2]) ? ct[2] : String(v[k.P]).trim()), cat: String(v[k.C]), val: Number(v[k.V]) || 0, desc: String(v[k.De] ?? ""), conta: String(v[k.Co] ?? ""), dia: v[k.D], linha: lin });
   });
   return (PG.rec = out);
 }
@@ -4608,7 +4657,7 @@ function avisoRecorrente(desc) {
 }
 
 // depois de salvar ou excluir, as visões precisam ser recalculadas
-function invalidarVisoes() { prev.carregado = false; fat.carregado = false; fat.base = null; sessao = null; linhasTabela = null; }
+function invalidarVisoes() { prev.carregado = false; fat.carregado = false; fat.base = null; sessao = null; linhasTabela = null; PG.rec = null; }
 
 // ===== Início =====
 function hoje() {
