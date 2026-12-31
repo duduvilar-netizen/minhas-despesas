@@ -218,6 +218,18 @@
   .lin .l { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .lin .v { white-space:nowrap; font-variant-numeric:tabular-nums; }
   .carregando { color:#666; font-size:.9rem; padding:14px 0; text-align:center; }
+  /* resultado do mês */
+  .resLin, .resAbre > summary { display:flex; justify-content:space-between; align-items:baseline; gap:10px; padding:7px 0; font-size:.88rem; list-style:none; }
+  .resLin .l, .resAbre > summary .l { flex:1; min-width:0; } .resLin small { display:block; font-size:.72rem; font-weight:400; } .resLin small:empty { display:none; }
+  .resLin .v, .resAbre > summary .v { white-space:nowrap; font-variant-numeric:tabular-nums; font-weight:600; }
+  .resLin.tit { border-top:1px solid #e3e7ec; margin-top:4px; padding-top:11px; font-size:.97rem; font-weight:700; } .resLin.tit .v { font-weight:700; }
+  .resultado h2 + .resLin.tit { border-top:0; }
+  .resLin.rec .v { color:var(--ok); } .resLin.desp .v { color:var(--erro); }
+  .resLin.sub1, .resAbre.sub1 { padding-left:12px; } .resAbre.sub2 { padding-left:26px; } .resAbre.sub2 > summary { font-size:.83rem; color:#555; padding:5px 0; }
+  .resAbre > summary { cursor:pointer; font-weight:400; } .resAbre > summary::-webkit-details-marker { display:none; }
+  .resAbre > summary .l::after { content:" ▸"; color:#999; } .resAbre[open] > summary .l::after { content:" ▾"; }
+  .resLin.final { background:var(--cor); color:#fff; border-radius:10px; padding:12px; margin-top:10px; font-size:1.05rem; font-weight:700; align-items:center; }
+  .resLin.final small { color:#d6e6f7; } .resLin.final .v { font-size:1.35rem; font-weight:800; } .resLin.final .v.neg { color:#ffd2d2; }
   /* gráfico */
   .graf { display:flex; align-items:flex-end; gap:4px; height:110px; padding-top:8px; }
   .graf .b { flex:1; background:#cfe0f3; border-radius:4px 4px 0 0; min-height:3px; cursor:pointer; position:relative; }
@@ -498,7 +510,7 @@
   <button type="button" data-v="vOrc"><span>🗂️</span>Orçamento</button>
   <button type="button" data-v="vImp"><span>📥</span>Importar lançamentos</button>
   <button type="button" data-v="cfg"><span>⚙️</span>Configurações</button>
-  <div id="versaoApp" style="font-size:.7rem;color:#999;text-align:center;padding:6px 0 2px">Versão 27/12 · 21h40</div>
+  <div id="versaoApp" style="font-size:.7rem;color:#999;text-align:center;padding:6px 0 2px">Versão 31/12 · 14h00</div>
 </nav>
 
 <div id="modalDet" role="dialog" aria-modal="true">
@@ -1590,6 +1602,107 @@ async function carregarPrevisao() {
   } catch (e) { erroNoCard(alvo, e); }
 }
 
+// ----- Resultado do mês (sobras, receitas, despesas por forma de pagamento, saldos) -----
+// Usa o bloco "SAÍDAS DO CAIXA POR FORMA" da aba Pessoa Física. O que não couber em
+// nenhuma forma aparece em "Outras saídas", para o detalhamento sempre fechar com o saldo.
+function resultadoDoMes(linhas, im) {
+  const c2 = x => Math.round(x * 100) / 100;
+  const v = l => l ? l.vals[im] || 0 : 0;
+  const iF = linhas.findIndex(l => /^SA[IÍ]DAS DO CAIXA/i.test(l.rot));
+  const topo = iF >= 0 ? linhas.slice(0, iF) : linhas, formas = iF >= 0 ? linhas.slice(iF + 1) : [];
+  const T = rx => v(topo.find(l => rx.test(l.rot))), F = rx => v(formas.find(l => rx.test(l.rot)));
+  const repasse = T(/repasses entre contas/i);
+  const iCart = formas.findIndex(l => /^Faturas de cart/i.test(l.rot));
+  const cartoes = [];
+  for (let i = iCart + 1; iCart >= 0 && i < formas.length && !/^Investimento/i.test(formas[i].rot); i++)
+    if (Math.abs(v(formas[i])) >= 0.005) cartoes.push({ nome: formas[i].rot, val: v(formas[i]) });
+  cartoes.sort((a, b) => b.val - a.val);
+  const r = {
+    sobras: T(/^Saldo inicial/i), recProprias: T(/^RECEITAS/i), repRecebido: Math.max(0, repasse), repEnviado: Math.max(0, -repasse),
+    cartoes, totCartoes: iCart >= 0 ? v(formas[iCart]) : 0,
+    boletos: F(/^D[eé]bito autom/i), pix: F(/^PIX/i), aGastar: T(/^Or[cç]amento ainda a gastar/i),
+    invest: T(/^INVESTIMENTO/i), ajustes: T(/^Ajustes/i), saldoMes: T(/^SALDO DO M/i), saldoFinal: T(/^SALDO FINAL/i)
+  };
+  r.receitas = r.recProprias + r.repRecebido;
+  r.despesas = T(/^DESPESAS FIXAS/i) + T(/^DESPESAS VARI/i) + r.repEnviado;
+  r.outras = c2(r.despesas - r.totCartoes - r.boletos - r.pix - r.repEnviado - r.aGastar);
+  return r;
+}
+function cardResultado(r, mesTxt, pessoa) {
+  const card = document.createElement("div"); card.className = "card resultado";
+  card.innerHTML = "<h2></h2>"; card.firstChild.textContent = `Resultado de ${mesTxt} · ${pessoa}`;
+  const outra = cfg.pessoas.find(p => p !== pessoa) || "outra conta";
+  const linha = (rot, val, cls = "", nota = "") => {
+    const d = document.createElement("div"); d.className = "resLin " + cls;
+    d.innerHTML = '<span class="l"><span></span><small></small></span><b class="v"></b>';
+    d.querySelector(".l span").textContent = rot; d.querySelector("small").textContent = nota;
+    d.querySelector(".v").textContent = brl0(val); if (val <= -0.005) d.querySelector(".v").classList.add("neg");
+    card.appendChild(d); return d;
+  };
+  // linha que abre os lançamentos ao tocar
+  const abre = (rot, val, tipo, nome, cls = "sub1") => {
+    const d = document.createElement("details"); d.className = "resAbre " + cls;
+    d.innerHTML = '<summary><span class="l"></span><b class="v"></b></summary><div class="catCorpo"></div>';
+    d.querySelector(".l").textContent = rot; d.querySelector(".v").textContent = brl0(val);
+    d.addEventListener("toggle", () => { if (d.open && !d.dataset.ok) { d.dataset.ok = 1; detalheForma(d.querySelector(".catCorpo"), tipo, nome, val, mesTxt, pessoa); } });
+    card.appendChild(d);
+  };
+  linha("Sobras do mês anterior", r.sobras, "tit");
+  linha("Receitas do mês", r.receitas, "tit rec");
+  if (r.repRecebido >= 0.005) {
+    linha("Receitas", r.recProprias, "sub1");
+    linha(`Repasse recebido de ${outra}`, r.repRecebido, "sub1");
+  }
+  linha("Despesas do mês", r.despesas, "tit desp");
+  linha("Cartões", r.totCartoes, "sub1", "faturas do mês");
+  r.cartoes.forEach(c => abre(c.nome, c.val, "cartao", c.nome, "sub2"));
+  abre("Contas por boleto e Pix", r.boletos, "fixo");
+  abre("Pix por transferência", r.pix, "pix");
+  if (r.repEnviado >= 0.005) linha(`Repasse enviado para ${outra}`, r.repEnviado, "sub1");
+  if (Math.abs(r.aGastar) >= 0.005) linha("Ainda a gastar", r.aGastar, "sub1", "previsto no Orçamento");
+  if (Math.abs(r.outras) >= 0.01) linha("Outras saídas", r.outras, "sub1", "sem forma de pagamento");
+  if (Math.abs(r.invest) >= 0.005) linha("Investimentos", r.invest, "tit", "aplicações do mês");
+  if (Math.abs(r.ajustes) >= 0.005) linha("Ajustes", r.ajustes, "tit");
+  linha("Saldo final do mês", r.saldoMes, "tit saldo", "sem as sobras do mês anterior");
+  linha("Saldo final", r.saldoFinal, "final", "com as sobras do mês anterior");
+  return card;
+}
+// lançamentos de um cartão, das contas fixas (boleto/Pix) ou dos Pix avulsos do mês
+async function detalheForma(box, tipo, nome, total, mesTxt, pessoa) {
+  const aviso1 = t => { box.innerHTML = '<div class="itemCat" style="cursor:default"></div>'; box.firstChild.textContent = t; };
+  aviso1("Carregando…");
+  try {
+    if (!fat.base) await carregarBaseFaturas();
+    const serial = mesTxtParaSerial(mesTxt);
+    const dono = l => (LISTAS.contas.find(c => normal(c[0]) === normal(l.conta)) || [])[2] || l.pessoa;
+    const serve = l => tipo === "cartao" ? l.forma === "Cartão" && normal(l.conta) === normal(nome)
+      : l.forma !== "Cartão" && (l.grupo === "Fixo") === (tipo === "fixo");
+    const itens = fat.base.linhas.filter(l => l.mesImp === serial && l.tipo === "Despesa" && dono(l) === pessoa && serve(l)).sort((a, b) => b.val - a.val);
+    const falta = Math.round((total - itens.reduce((a, l) => a + l.val, 0)) * 100) / 100;
+    // contas fixas ainda não lançadas: mostra o nome de cada uma, se a soma bater
+    let fixas = [];
+    if (tipo === "fixo" && falta >= 0.01) {
+      if (!OB.v) { try { await carregarOrcCompleto(); } catch {} }
+      const m = OB.meses.find(x => x.serial === serial);
+      if (m) fixas = OB.linhas.filter(L => L.tipo0 === "Despesa" && L.pessoa === pessoa && /^Fixas/i.test(L.grupo) && !/Cart[aã]o|Recorrentes/i.test(L.grupo) && !ehCartao(L.meio))
+        .map(L => ({ desc: L.linha, sub: L.grupo.replace(/^Fixas\s*[–-]\s*/i, "") + " · valor do Orçamento", val: Number(OB.v[L.row][m.col]) || 0 })).filter(x => Math.abs(x.val) >= 0.005);
+      if (Math.abs(fixas.reduce((a, x) => a + x.val, 0) - falta) > 0.05) fixas = [];
+    }
+    box.innerHTML = "";
+    const add = (desc, sub, val, abrir) => {
+      const it = document.createElement("div"); it.className = "itemCat" + (abrir ? "" : " prev"); if (!abrir) it.style.cursor = "default";
+      it.innerHTML = '<span><span class="d"></span><small></small></span><b></b>';
+      it.querySelector(".d").textContent = desc; it.querySelector("small").textContent = sub; it.querySelector("b").textContent = brl(val);
+      if (abrir) it.onclick = abrir;
+      box.appendChild(it);
+    };
+    itens.forEach(l => add(l.desc, [l.cat, l.pessoa && l.pessoa !== pessoa ? "usado por " + l.pessoa : ""].filter(Boolean).join(" · "), l.val, () => detalheDaFatura({ bruto: l, desc: l.desc, val: l.val })));
+    if (fixas.length) fixas.sort((a, b) => b.val - a.val).forEach(x => add(x.desc, x.sub, x.val));
+    else if (Math.abs(falta) >= 0.01) add(falta > 0 ? "Previsto no Orçamento" : "Ajuste da planilha", falta > 0 ? "ainda não lançado" : "diferença para os lançamentos", falta);
+    if (!box.children.length) aviso1("Nenhum lançamento neste mês.");
+  } catch (e) { aviso1("Não consegui abrir: " + e.message); }
+}
+
 function desenharPrevisao() {
   if (prev.dados.empresa) return desenharEmpresa();
   const { meses, linhas } = prev.dados, im = meses.indexOf(prev.mes);
@@ -1603,31 +1716,8 @@ function desenharPrevisao() {
   alvo.appendChild(cg);
   desenharVelocimetro(cg, prev.mes, prev.pessoa);
 
-  // resumo (receitas já com repasses entre contas)
-  const repLinha = linhas.find(l => /repasses entre contas/i.test(l.rot));
-  const repasse = repLinha ? repLinha.vals[im] : 0;
-  const c1 = document.createElement("div"); c1.className = "card";
-  c1.innerHTML = `<h2 style="margin-bottom:10px">${prev.pessoa} · ${prev.mes}</h2><div class="grade"></div>`;
-  const g = c1.querySelector(".grade");
-  const sf = val("SALDO FINAL");
-  const dest = document.createElement("div"); dest.className = "kpi destaque";
-  dest.innerHTML = `<div class="r">Saldo final previsto</div><div class="n ${sf < 0 ? "neg" : ""}">${brl0(sf)}</div>`;
-  g.appendChild(dest);
-  [
-    ["Saldo inicial", val("Saldo inicial")], ["Receitas", val("RECEITAS") + repasse],
-    ["Despesas fixas", -val("DESPESAS FIXAS")], ["Despesas variáveis", -val("DESPESAS VARIÁVEIS")],
-    ["Investimento", -val("INVESTIMENTO")], ["Saldo do mês", val("SALDO DO MÊS")]
-  ].forEach(([r, n]) => {
-    const k = document.createElement("div"); k.className = "kpi";
-    k.innerHTML = `<div class="r">${r}</div><div class="n ${n < 0 ? "neg" : n > 0 && r !== "Saldo inicial" ? "pos" : ""}">${brl0(n)}</div>`;
-    if (r === "Receitas" && Math.abs(repasse) >= 0.005) {
-      const nota = document.createElement("div"); nota.style.cssText = "font-size:.72rem;color:#666;margin-top:2px";
-      nota.textContent = (repasse > 0 ? "inclui +" : "já descontado −") + brl0(Math.abs(repasse)) + " de repasse";
-      k.appendChild(nota);
-    }
-    g.appendChild(k);
-  });
-  alvo.appendChild(c1);
+  // resultado do mês: sobras, receitas, despesas por forma de pagamento e saldos
+  alvo.appendChild(cardResultado(resultadoDoMes(linhas, im), prev.mes, prev.pessoa));
 
   // gráfico do saldo final
   const sfl = L("SALDO FINAL");
@@ -1650,7 +1740,9 @@ function desenharPrevisao() {
   // detalhes por grupo
   const c3 = document.createElement("div"); c3.className = "card"; c3.innerHTML = "<h2>Detalhe</h2>";
   let atual = null;
-  linhas.forEach(l => {
+  // as saídas por forma de pagamento já aparecem no resultado do mês
+  const iFormas = linhas.findIndex(l => /^SA[IÍ]DAS DO CAIXA/i.test(l.rot));
+  (iFormas >= 0 ? linhas.slice(0, iFormas) : linhas).forEach(l => {
     const ehGrupo = /^Soma/i.test(l.calc);
     const ehFilho = /Lançado|^Fluxo de Caixa$/i.test(l.calc) && atual && !/^(INVESTIMENTO|Ajustes|Orçamento|Saldo|\(\+)/i.test(l.rot);
     if (ehGrupo) {
