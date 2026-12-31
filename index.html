@@ -2543,7 +2543,8 @@ const TELAS_ORC = {
     blocos: [
       { titulo: "Recebido do inquilino", tipo: "Receita", linhas: [
         { id: "aluguel", grupo: "Receitas", linha: "Receitas com Aluguel", partes: ["Aluguel"] },
-        { id: "repCond", grupo: "Receitas", linha: "Repasse Condominio SP + IPTU", partes: ["Repasse condomínio", "Repasse IPTU"] },
+        { id: "repCond", grupo: "Receitas", linha: "Repasse Condomínio SP", partes: ["Repasse condomínio"] },
+        { id: "repIptu", grupo: "Receitas", linha: "Repasse IPTU SP", partes: ["Repasse IPTU"] },
         { id: "repAgua", grupo: "Receitas", linha: "Repasse Receita Água Gás", partes: ["Repasse água e gás"] }
       ]},
       { titulo: "Despesas do apartamento (pagas pela Luana)", tipo: "Despesa", linhas: [
@@ -2719,7 +2720,7 @@ const lerMoeda = id => paraNumero($(id).value || "0") || 0;
 function calcularIR() {
   if (!$("irCard")) return;
   const V = orc.valores, soma = id => V[id] ? V[id].partes.reduce((a, b) => a + b, 0) : 0;
-  if (!orc.brutoManual) $("irBruto").value = formatarValor(soma("aluguel") + soma("repCond"));
+  if (!orc.brutoManual) $("irBruto").value = formatarValor(soma("aluguel") + soma("repCond") + soma("repIptu"));
   const bruto = lerMoeda("irBruto");
   const cond = soma("cond"), iptu = soma("iptu"), agua = soma("agua");
   $("irVCond").textContent = "− " + brl(cond); $("irVIptu").textContent = "− " + brl(iptu); $("irVAgua").textContent = "− " + brl(agua);
